@@ -3,7 +3,7 @@
 //   #ghost   - phone on the handlebar, chasing the reference ride (GPS + HR strap)
 //   #video   - Mac (or tablet): full-screen ride video that follows you, panels on top
 import { Reference, IndoorRide, RIDER, profileFromFit, profileFromGpx } from './reference.js';
-import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, startGps, keepScreenOn, DemoRider } from './sensors.js';
+import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
 import { StepFinder } from './hrmodel.js';
 import { RouteMatcher, MovingClock } from './ghost.js';
 import * as D from './draw.js';
@@ -15,6 +15,7 @@ import { saveRide, listRides, deleteRide } from './myrides.js';
 import { ironStops, findTurnBacks, cutTurnBack, workProfile } from './refedit.js';
 import { OutdoorPower } from './power.js';
 import { layOnRoute, memberAt, TEAM_COLORS } from './team.js';
+import { RawLog } from './rawlog.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -24,7 +25,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '44 · 261122_1137 (quicker map when zoomed out)';
+export const APP_VERSION = '56 · 261127_2050 (indoor .fit follows the route: virtual ride)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -44,19 +45,22 @@ let refs = store.get('refs', []);                // [{name, prof}]
 let ref = null;
 let streets = null;                              // OSM streets along the reference route
 let streetsNote = '';
-const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr: 0, fix: null, tFix: 0, cadSensor: null, tCad: 0 };
+const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr: 0, watts: null, tWatts: 0, fix: null, tFix: 0, cadSensor: null, tCad: 0,
+  spo2: null, oxPr: null, oxPi: null, tOx: 0, oxWave: [], oxBeat: 0, oxHex: [] };
 const links = {};
+const raw = new RawLog();                        // raw recording: every sensor value as it arrives
 let S, running, clock, indoor, matcher, offset, finished, steps, demo = null, demoGps = null;
 let quiet = false;
 // Trainer control from the tablet: 'off' (listen only), 'ghost' (ERG = original
 // ride's power just ahead), 'grade' (route slope), 'fixed' (ERG at fixedW).
-let ctlMode = store.get('ctlMode', 'off'), fixedW = store.get('fixedW', 150), ctlSent = { v: null, at: 0 };           // tests: skip drawing while fast-forwarding
+let ctlMode = store.get('ctlMode', 'grade'), fixedW = store.get('fixedW', 150), ctlSent = { v: null, at: 0 };           // tests: skip drawing while fast-forwarding
 let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = null;
 
 function newRide() {
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
   S = { power: [], hr: [], cad: [], speed: [], dist: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
-    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [] };
+    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [],
+    routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
   outPower = new OutdoorPower(rider);
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
@@ -137,6 +141,12 @@ function tick() {
   if (demo) {
     const s = demo.next();
     Object.assign(live, { power: s.power, cadence: s.cadence, hr: s.hr, tPower: now, tHr: now });
+    if (!links.ox) {                                  // fake oximeter too: reading + one second of pleth wave
+      const pr = s.hr, wave = [];
+      for (let i = 0; i < 50; i++) { const ph = ((now / 1000 + i / 50) * pr / 60) % 1; wave.push(Math.round(20 + 70 * Math.exp(-(((ph - 0.25) / 0.09) ** 2)) + 18 * Math.exp(-(((ph - 0.6) / 0.08) ** 2)))); }
+      onOxData({ kind: 'reading', spo2: Math.round(97 - Math.max(0, s.power - 180) / 40 + (Math.random() - 0.5)), pr, pi: 3.1, hex: 'demo' });
+      onOxData({ kind: 'wave', wave, beat: true, hex: 'demo' });
+    }
   }
   if (demoGps) { live.fix = demoGps.next(); live.tFix = now; }
   let replayD = null;
@@ -196,11 +206,24 @@ function tick() {
   dist = pos;                                     // (the video screen may have switched clips)
   if (!moving) { render(); return; }
 
+  if (mode === 'video' && !replay && !S.replay) {
+    const watts = demo ? power : links.trainer && now - live.tWatts < 3000 ? live.watts : null;
+    video?.recordRider(dist, watts, hr, clock.seconds - offset);
+  }
   S.power.push(indoorMode() ? power : null);
   const pNow = indoorMode() ? power : outPower.p3 ?? 0;
   S.pEst.push(Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
   S.cad.push(indoorMode() || links.cad ? cadence : null); S.hr.push(hr); S.speed.push(speed); S.dist.push(odo); S.wall.push(now);
+  const oxFresh = oxOn() && now - live.tOx < 5000;
+  for (const k of ['spo2', 'oxPr', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
+  S.spo2.push(oxFresh ? live.spo2 : null); S.oxPr.push(oxFresh ? live.oxPr : null);
   S.lat.push(fix ? fix.lat : null); S.lon.push(fix ? fix.lon : null); S.alt.push(fix && fix.alt != null ? fix.alt : null);
+  // Indoors on a reference route: the route's GPS point at your route distance, so the
+  // saved .fit lies on the same road as the original ride (compare spot by spot).
+  const onRoute = indoorMode() && ref?.hasRoute ? Math.min(dist, ref.total) : null;
+  const routePoint = onRoute != null ? ref.latLon(onRoute) : null;
+  S.routeLat.push(routePoint ? routePoint[0] : null); S.routeLon.push(routePoint ? routePoint[1] : null);
+  S.routeAlt.push(onRoute != null && ref.hasAlt ? ref.at('a', onRoute) : null); S.routeD.push(onRoute);
   if (fix) { trail.push(area.xy(fix.lat, fix.lon)); if (matcher) refTrail.push(matcher.toXY(fix.lat, fix.lon)); }
   if (S.wall.length % 10 === 0) saveRide(S, mode, rideState());   // kept on the phone as you ride
   const t = clock.seconds;
@@ -279,6 +302,7 @@ async function restoreRide() {
 // Switch to another route (video clip) at position p on it, e.g. at a junction.
 // The ghost is lined up with you there; distance ridden carries on.
 function switchRef(newRef, p, key) {
+  if (mode === 'video') video?.breakPowerTrace();
   ref = newRef; refKey = key || newRef.name;
   pos = p; indoor.dist = p;
   offset = clock.seconds - newRef.timeAt(p);
@@ -300,7 +324,7 @@ function switchRef(newRef, p, key) {
 
 // What the trainer should do now; sent when it changed enough or every 10 s.
 function controlTarget(dist, speed) {
-  if (braking) return ctlMode === 'grade' || !ref ? { kind: 'grade', v: 0.04 } : { kind: 'power', v: 0 };
+  if (braking) return ctlMode === 'grade' || ctlMode === 'off' || !ref ? { kind: 'grade', v: 0.04 } : { kind: 'power', v: 0 };
   if (ctlMode === 'fixed') return { kind: 'power', v: fixedW };
   if (!ref || finished) return null;
   const d = Math.min(dist, ref.total);
@@ -317,7 +341,7 @@ function controlTarget(dist, speed) {
 
 function control(dist, speed) {
   const c = links.trainer?.control;
-  if (!c || ctlMode === 'off' || demo) return;
+  if (!c || (ctlMode === 'off' && !braking) || demo) return;          // Brake works in every mode
   const t = controlTarget(dist, speed);
   if (!t) return;
   const now = Date.now();
@@ -371,6 +395,11 @@ function renderTrainer(t, you, ghost, gapM, gapS, hr) {
   $('tPower').textContent = running && p3 != null ? Math.round(p3) : fresh ? Math.round(live.power ?? 0) : '–';
   $('tHr').textContent = hr ?? (links.hr && live.contact === false ? 'no contact' : '–');
   $('tCad').textContent = fresh && live.cadence != null ? Math.round(live.cadence) : '–';
+  const ox = oxNow();
+  $('tOxTile').style.display = oxOn() ? '' : 'none';
+  $('tSpo2').textContent = ox.spo2 ?? '–';
+  $('tSpo2').className = 'v' + (ox.spo2 == null ? '' : ox.spo2 >= 94 ? '' : ox.spo2 >= 90 ? ' warn' : ' bad');
+  $('tSpo2Sub').textContent = ox.spo2 == null ? (oxOn() ? 'finger in?' : '%') : `% · pulse ${ox.pr ?? '–'}` + (ox.pi ? ` · PI ${ox.pi.toFixed(1)}` : '');
   $('tSpeed').textContent = S.speed.length ? (last(S.speed) * 3.6).toFixed(1) : '–';
   $('tTime').textContent = fmtTime(t);
   $('tState').textContent = !running ? (t ? 'stopped' : 'press Start') : finished ? 'reference distance reached' : clock.now - clock.lastMove > 3 ? 'paused' : 'riding';
@@ -455,6 +484,8 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
   $('gTime').textContent = fmtTime(t);
   const cadNow = Date.now() - live.tCad < 3000 ? live.cadSensor : null;
   $('gCad').textContent = links.cad ? `${cadNow ?? '–'} rpm` : '';
+  const oxG = oxNow();
+  $('gOx').textContent = oxOn() ? `SpO2 ${oxG.spo2 ?? '–'} %` : '';
   $('gDist').textContent = `${((last(S.dist) ?? 0) / 1000).toFixed(2)} km`;
   $('gLeft').textContent = ref ? `${(Math.max(0, ref.total - (you ?? 0)) / 1000).toFixed(2)} km to go` : '';
   $('gOff').style.display = matcher && matcher.offRoute ? 'block' : 'none';
@@ -500,40 +531,43 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
 // ------------------------------------------------------------------ actions
 
 // ------------------------------------------------------------------ fast forward
-// The slider under the elevation profile moves the ghost along the route;
-// the team follows (same clock, their stops smoothed out like the ghost's).
-// "me too" (trainer and video screens) takes you to the same spot, so you
-// skip ahead together.
+// Move the ghost and team together. "me too" also moves the indoor rider.
 function jumpGhostTo(d, moveMe) {
   if (!ref) return;
   d = Math.max(0, Math.min(ref.total, d));
   if (replay) { replay.t = ref.timeAt(d); moveMe = true; }
   offset = clock.seconds - ref.timeAt(d);
-  if (moveMe && indoorMode()) { indoor.dist = d; pos = d; }
+  if (moveMe && indoorMode()) {
+    if (mode === 'video' && d !== pos) video?.breakPowerTrace();
+    indoor.dist = d; pos = d; lastTickAt = Date.now();
+  }
   if (S.gapM.length) { S.gapM[S.gapM.length - 1] = pos - d; S.gapS[S.gapS.length - 1] = ref.timeAt(Math.min(pos, ref.total)) - ref.timeAt(d); }
   finished = null;
   ctlSent = { v: null, at: 0 };
   render();
 }
 function syncSliders(ghost) {
-  for (const b of document.querySelectorAll('.ffplay')) { b.textContent = replay && running ? '⏸' : '▶'; b.title = replay && running ? 'Pause' : 'Play the original ride'; }
-  for (const id of ['ffT', 'ffV']) {
-    const el = $(id);
-    if (!el || el.matches(':active') || el.dataset.drag) continue;
-    el.disabled = !ref;
-    el.value = ref && ghost != null ? Math.round(1000 * ghost / ref.total) : 0;
-    $(id + 'l').textContent = ref && ghost != null ? `${(ghost / 1000).toFixed(2)} km` : '';
+  for (const b of document.querySelectorAll('.ffplay')) {
+    b.textContent = replay && running ? '⏸' : '▶';
+    b.title = replay && running ? 'Pause the original ride' : 'Play the original ride';
+    b.setAttribute('aria-label', b.title);
   }
+  const el = $('ffT');
+  if (el.matches(':active') || el.dataset.drag) return;
+  el.disabled = !ref;
+  el.value = ref && ghost != null ? Math.round(1000 * ghost / ref.total) : 0;
+  $('ffTl').textContent = ref && ghost != null ? `${(ghost / 1000).toFixed(2)} km` : '';
 }
 for (const b of document.querySelectorAll('.ffplay')) b.onclick = togglePlay;
-for (const id of ['ffT', 'ffV']) {
-  const el = $(id);
-  el.addEventListener('input', () => { el.dataset.drag = '1'; if (ref) $(id + 'l').textContent = `${(el.value / 1000 * ref.total / 1000).toFixed(2)} km`; });
-  el.addEventListener('change', () => {
-    delete el.dataset.drag;
-    if (ref) jumpGhostTo(el.value / 1000 * ref.total, el.parentElement.querySelector('.ffMe').checked);
-  });
-}
+const trainerSeek = $('ffT');
+trainerSeek.addEventListener('input', () => {
+  trainerSeek.dataset.drag = '1';
+  if (ref) $('ffTl').textContent = `${(trainerSeek.value / 1000 * ref.total / 1000).toFixed(2)} km`;
+});
+trainerSeek.addEventListener('change', () => {
+  delete trainerSeek.dataset.drag;
+  if (ref) jumpGhostTo(trainerSeek.value / 1000 * ref.total, trainerSeek.parentElement.querySelector('.ffMe').checked);
+});
 
 // ------------------------------------------------------------------ team rides
 // More rides of the same route as extra ghosts (dots on the map and the
@@ -615,7 +649,12 @@ function toggleBrake() { if (indoorMode()) setBrake(!braking); }
 // the ghost's position; no trainer control, nothing saved.
 function togglePlay() {
   if (!ref) { banner('Load a reference ride (or a ride video) first.'); return; }
-  if (replay) { replay = null; running = false; render(); return; }
+  if (replay) {
+    replay = null; running = false;
+    live.tPower = live.tHr = 0;
+    render();
+    return;
+  }
   if (running) toggleStart();                     // your own ride stops (kept in My rides) and the original plays
   const from = Math.min(ref.total - 1, Math.max(0, ref.distAtTime(clock.seconds - offset)));
   if (S.wall.length || finished) newRide();
@@ -669,6 +708,7 @@ function toggleGps() {
   btn.dataset.state = 'connecting';
   links.gps = startGps(fix => {
     live.fix = fix; live.tFix = Date.now();
+    raw.add({ lat: fix.lat, lon: fix.lon, gps_acc_m: fix.acc, alt_m: fix.alt });
     btn.dataset.state = fix.acc <= 25 ? 'connected' : 'connecting';
     btn.textContent = `GPS ±${Math.round(fix.acc)} m`;
   }, err => { btn.dataset.state = 'lost'; banner('GPS: ' + err); });
@@ -700,12 +740,12 @@ class DemoGps {
 function saveCsv() {
   const n = S.dist.length;
   if (!n) { banner('Nothing recorded yet.'); return; }
-  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon';
+  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse';
   const rows = [head];
   const f = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
   for (let i = 0; i < n; i++) {
     rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.dist[i], 1),
-      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6)].join(','));
+      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i])].join(','));
   }
   if (steps.steps.length) {
     rows.push('', 'step_at_s,direction,from_w,to_w,delay_s,tau_s,amplitude_bpm,r2,hrr60_bpm');
@@ -980,15 +1020,83 @@ const onHrData = d => {
   live.contact = d.contact;
   if (d.contact === false) { live.hr = null; return; }      // strap off: no reading, not a stale one
   live.hr = d.hr; live.tHr = Date.now();
+  raw.add({ hr: d.hr });
+  for (const rr of d.rr || []) raw.add({ rr_s: rr });
 };
 const onCadData = d => {
-  if (d.crank) { live.cadSensor = d.cadence; live.tCad = Date.now(); }
+  if (d.crank) { live.cadSensor = d.cadence; live.tCad = Date.now(); raw.add({ cadence: d.cadence }); }
   else if (d.wheel && !live.cadWarned) { live.cadWarned = true; banner('The cadence sensor is in speed mode (on the wheel hub). For cadence: take the battery out, put it back, and mount it on the crank (CYCPLUS: see its manual for switching modes).'); }
 };
+// pulse oximeter: readings ~1/s, waveform several times a second
+const oxOn = () => !!(links.ox || demo);
+function oxNow() {
+  const fresh = oxOn() && Date.now() - live.tOx < 5000;
+  return { spo2: fresh ? live.spo2 : null, pr: fresh ? live.oxPr : null, pi: fresh ? live.oxPi : null };
+}
+const onOxData = d => {
+  live.oxHex.push(d.hex); if (live.oxHex.length > 6) live.oxHex.shift();
+  if (d.kind === 'reading') { live.spo2 = d.spo2; live.oxPr = d.pr; live.oxPi = d.pi; live.tOx = Date.now(); raw.add({ spo2: d.spo2, ox_pulse: d.pr, pi: d.pi }); }
+  else if (d.kind === 'wave') {
+    raw.wave(d.wave, d.beat);
+    live.oxWave.push(...d.wave); if (live.oxWave.length > 300) live.oxWave.splice(0, live.oxWave.length - 300);
+    if (d.beat) live.oxBeat = Date.now();
+  }
+};
+let oxRaf = null, oxShowHex = false;
+function showOx() {
+  rawStatus();
+  $('dlgOx').showModal();
+  const draw = () => { if (!$('dlgOx').open) { oxRaf = null; return; } drawOx(); oxRaf = requestAnimationFrame(draw); };
+  if (!oxRaf) oxRaf = requestAnimationFrame(draw);
+}
+// looks like the device: SpO2 in yellow, pulse in cyan, pulse bar, pleth wave
+function drawOx() {
+  const c = $('oxScreen'), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  const ox = oxNow(), Y = '#FFD200', C = '#19C8FF';
+  const big = Math.min(H * 0.38, W * 0.16);
+  const col = (x, label, v, color) => {               // small label on top, big number below it
+    g.fillStyle = color; g.textBaseline = 'alphabetic';
+    g.font = `600 ${Math.round(big * 0.2)}px system-ui, sans-serif`; g.textAlign = 'left';
+    g.fillText(label, x, big * 0.28);
+    g.font = `700 ${Math.round(big)}px system-ui, sans-serif`; g.fontVariantNumeric = 'tabular-nums';
+    g.fillText(v ?? '--', x, big * 1.2);
+  };
+  col(W * 0.04, '%SpO₂', ox.spo2, Y);
+  col(W * 0.44, 'PR bpm', ox.pr, C);
+  // pulse bar (height follows the waveform) and a heart that flashes on each beat
+  const wv = live.oxWave, cur = wv.length ? wv[wv.length - 1] : 0;
+  const bx = W * 0.88, bw = W * 0.05, bh = big * 1.1, by = big * 0.1, n = 10;
+  const lit = Math.round(Math.min(1, cur / 100) * n);
+  for (let i = 0; i < n; i++) { g.fillStyle = i < lit ? C : '#0A2A36'; g.fillRect(bx, by + bh - (i + 1) * bh / n + 2, bw, bh / n - 4); }
+  g.fillStyle = Date.now() - live.oxBeat < 250 ? '#FF4D4D' : '#3A1010';
+  g.font = `${Math.round(big * 0.3)}px system-ui`; g.textAlign = 'center'; g.fillText('♥', bx + bw / 2, by + bh + big * 0.35);
+  // PI
+  g.fillStyle = Y; g.font = `600 ${Math.round(big * 0.22)}px system-ui, sans-serif`; g.textAlign = 'left';
+  g.fillText(`PI ${ox.pi != null ? ox.pi.toFixed(1) + ' %' : '--'}`, W * 0.04, big * 1.6);
+  if (!oxOn()) { g.fillStyle = '#888'; g.textAlign = 'right'; g.fillText('not connected', W * 0.8, big * 1.6); }
+  else if (Date.now() - live.tOx > 5000) { g.fillStyle = '#888'; g.textAlign = 'right'; g.fillText('no reading – finger in?', W * 0.8, big * 1.6); }
+  // pleth waveform along the bottom
+  const top = big * 1.75, h = H - top - 8;
+  if (wv.length > 1 && h > 20) {
+    let lo = Infinity, hi = -Infinity;
+    for (const v of wv) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const span = Math.max(10, hi - lo);
+    g.strokeStyle = C; g.lineWidth = 2; g.beginPath();
+    wv.forEach((v, i) => { const x = W * i / 299, y = top + h - (v - lo) / span * h; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  }
+  $('oxHex').textContent = oxShowHex ? live.oxHex.join('\n') : '';
+  $('oxNote').style.display = oxOn() && Date.now() - live.tOx < 5000 ? 'none' : '';
+}
 const onTrainerData = d => {
-  if (d.power != null) live.power = d.power;
+  if (d.power != null) { live.power = live.watts = d.power; live.tWatts = Date.now(); }
   if (d.cadence != null) live.cadence = d.cadence;
   live.speed = d.speed ?? null; live.tPower = Date.now();
+  raw.add({ power: d.power, cadence: d.cadence, speed_kmh: d.speed });
   if (d.hr && Date.now() - live.tHr > 5000) { live.hr = d.hr; live.tHr = Date.now(); }
 };
 $('btnHr').onclick = () => bt('hr', connectHeartRate, $('btnHr'), onHrData);
@@ -996,6 +1104,56 @@ $('btnTrainer').onclick = () => bt('trainer', connectTrainer, $('btnTrainer'), o
 $('btnGps').onclick = toggleGps;
 $('btnCad').onclick = () => bt('cad', connectCadence, $('btnCad'), onCadData);
 $('mAllCad').onclick = () => { $('dlgMenu').close(); if (links.cad) { links.cad.close(); links.cad = null; } bt('cad', connectCadence, $('btnCad'), onCadData, true); };
+$('btnOx').onclick = () => bt('ox', connectOximeter, $('btnOx'), onOxData);
+$('mAllOx').onclick = () => { $('dlgMenu').close(); if (links.ox) { links.ox.close(); links.ox = null; } bt('ox', connectOximeter, $('btnOx'), onOxData, true); };
+$('tOxView').onclick = $('gOx').onclick = showOx;
+$('mOx').onclick = () => { $('dlgMenu').close(); showOx(); };
+$('oxClose').onclick = () => $('dlgOx').close();
+$('oxHexBtn').onclick = () => { oxShowHex = !oxShowHex; };
+
+// raw recording (oximeter screen and menu)
+function rawStatus() {
+  const on = raw.on, n = raw.count;
+  for (const b of [$('oxRec'), $('mRaw')]) { b.textContent = on ? '■ Stop raw recording' : '● Record raw data'; b.classList.toggle('stop', on); }
+  const txt = !raw.rec ? 'Raw recording: every sensor value as it arrives (oximeter waveform, each SpO2 reading, each heart beat), moving or not.'
+    : `Raw recording ${on ? 'running' : 'stopped'}: ${fmtTime(Math.round(raw.seconds))}, ${n.toLocaleString()} values` + (raw.lastWaveAt ? ` · waveform ${Math.round(raw.waveRate)} samples/s` : '') + '.';
+  $('oxRaw').textContent = txt; $('mRawInfo').textContent = txt;
+  for (const b of [$('oxRawSave'), $('mRawSave')]) b.disabled = !n;
+}
+function toggleRaw() {
+  if (raw.on) raw.stop();
+  else if (!raw.count || confirm('Start a new raw recording? The previous one is replaced (save it first if you need it).')) raw.start();
+  rawStatus();
+}
+function saveRaw() {
+  const csv = raw.csv();
+  if (!csv) return;
+  const d = new Date(raw.rec.start), p2 = v => String(v).padStart(2, '0');
+  const name = `RideDisplay_raw_${String(d.getFullYear()).slice(2)}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}.csv`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'application/octet-stream' })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 600000);
+}
+$('oxRec').onclick = $('mRaw').onclick = toggleRaw;
+$('oxRawSave').onclick = $('mRawSave').onclick = saveRaw;
+setInterval(() => { if ($('dlgOx').open || $('dlgMenu').open) rawStatus(); if (raw.on) $('rawDot').style.display = ''; else $('rawDot').style.display = 'none'; }, 1000);
+
+// dark screen: black (the phone's OLED pixels are off), screen kept awake so
+// sensors, GPS and recording carry on; double-tap to light it up again
+function setDark(on) {
+  $('dark').classList.toggle('show', on);
+  if (on) { $('dlgMenu').open && $('dlgMenu').close(); }
+}
+$('gDark').onclick = () => setDark(true);
+$('mDark').onclick = () => setDark(true);
+let darkTap = 0;
+$('dark').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const now = Date.now();
+  if (now - darkTap < 450) { setDark(false); darkTap = 0; }
+  else { darkTap = now; $('darkHint').classList.add('show'); setTimeout(() => $('darkHint').classList.remove('show'), 1500); }
+});
 $('mRides').onclick = () => { $('dlgMenu').close(); showRides(); };
 $('ridesClose').onclick = () => $('dlgRides').close();
 $('mArea').onclick = () => { $('dlgMenu').close(); showArea(); };
@@ -1059,7 +1217,7 @@ const RESET_KEYS = ['AudioVolumeUp', 'VolumeUp', 'Enter', ' ', 'PageDown', 'Arro
 const BRAKE_KEYS = ['AudioVolumeDown', 'VolumeDown', 'PageUp', 'ArrowLeft', 'ArrowUp', 'MediaTrackPrevious', 'b', 'B'];
 window.addEventListener('keydown', e => {
   if ($('dlgSettings').open) { $('keyTest').textContent = `Got "${e.key}"` + (RESET_KEYS.includes(e.key) ? ' — this button resets the gap.' : BRAKE_KEYS.includes(e.key) ? ' — this button brakes (trainer / video screen).' : ' — not used.'); e.preventDefault(); return; }
-  if (e.target.closest('input, select, textarea') || document.querySelector('dialog[open]')) return;
+  if (e.target.closest('input, select, textarea, #vProfileControls button') || document.querySelector('dialog[open]')) return;
   if (RESET_KEYS.includes(e.key) && (mode === 'ghost' || e.key !== ' ')) { e.preventDefault(); resync(); banner('Gap reset'); setTimeout(() => banner(''), 2000); }
   else if (BRAKE_KEYS.includes(e.key) && indoorMode()) { e.preventDefault(); toggleBrake(); }
 });
@@ -1099,7 +1257,7 @@ const saveNow = () => { if (S && S.wall.length) saveRide(S, mode, rideState()); 
 window.addEventListener('pagehide', () => links.trainer?.control?.stop());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 window.addEventListener('pagehide', saveNow);
-$('btnMenu').onclick = () => { $('appVersion').textContent = 'Version ' + APP_VERSION; $('dlgMenu').showModal(); };
+$('btnMenu').onclick = () => { $('appVersion').textContent = 'Version ' + APP_VERSION; rawStatus(); $('dlgMenu').showModal(); };
 $('menuClose').onclick = () => $('dlgMenu').close();
 $('mTrainer').onclick = () => { setMode('trainer'); $('dlgMenu').close(); };
 $('mGhost').onclick = () => { setMode('ghost'); $('dlgMenu').close(); };
@@ -1128,7 +1286,7 @@ window.addEventListener('hashchange', () => { if (MODES.includes(location.hash.s
 // ------------------------------------------------------------------ start
 
 $('ctlMode').value = ctlMode;
-for (const id of ['btnHr', 'btnTrainer', 'btnCad']) $(id).dataset.label = $(id).textContent;
+for (const id of ['btnHr', 'btnTrainer', 'btnCad', 'btnOx']) $(id).dataset.label = $(id).textContent;
 document.body.dataset.mode = mode;
 history.replaceState(null, '', '#' + mode);
 video = initVideoScreen({
@@ -1139,11 +1297,12 @@ video = initVideoScreen({
   // position now, between the 1-s ticks (smooth video)
   posNow() { return live.moving && running && !finished ? pos + (live.speedNow || 0) * Math.min(1.5, (Date.now() - lastTickAt) / 1000) : pos; },
   get braking() { return braking; }, workVsGhost, teamAt: () => (ref ? teamAt(clock.seconds) : []),
-  switchRef, render: () => render(), banner, $, fmtTime, sign, gapClass, avgLast, last,
+  switchRef, jumpGhostTo, get replaying() { return !!replay; }, render: () => render(), banner, $, fmtTime, sign, gapClass, avgLast, last,
 });
 newRide();
 if (refs.length && store.get('refIndex', 0) >= 0) selectRef(Math.max(0, Math.min(refs.length - 1, store.get('refIndex', 0))));
 restoreRide();
+raw.restore().then(rawStatus);
 document.body.classList.toggle('nobt', !bluetoothAvailable());
 if (!bluetoothAvailable() && !(window.isSecureContext && mode === 'video')) banner(window.isSecureContext ? 'This browser has no Web Bluetooth — use Chrome on Android, Mac or Windows.' : 'Open this page over https:// so Bluetooth and GPS can work.');
 keepScreenOn();

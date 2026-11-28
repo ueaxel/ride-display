@@ -8,10 +8,11 @@ import { buildClips, pairByHand, linkChapters, loadClips, saveClip, deleteClip, 
 import { downloadStreets, saveStreets, loadStreets } from './streets.js';
 import * as D from './draw.js';
 import { chooseLibrary, libraryFolder, scanLibrary, setValidated } from './library.js';
+import { listOnline } from './online.js';
 
 const DEFAULT_LAYOUT = {
   numbers: { x: 0.012, y: 0.085, w: 0.44, h: 0.17, on: true },
-  elev: { x: 0.735, y: 0.395, w: 0.255, h: 0.115, on: true },
+  elev: { x: 0.735, y: 0.25, w: 0.255, h: 0.25, on: true },
   map: { x: 0.735, y: 0.52, w: 0.255, h: 0.46, on: true },
   scatter: { x: 0.012, y: 0.6, w: 0.27, h: 0.38, on: true },
   trace: { x: 0.30, y: 0.76, w: 0.42, h: 0.22, on: false },
@@ -21,8 +22,8 @@ const DEFAULT_LAYOUT = {
 // right, the plots off, so the video stays visible
 const PHONE_LAYOUT = {
   numbers: { x: 0.01, y: 0.12, w: 0.62, h: 0.36, on: true },
-  elev: { x: 0.65, y: 0.13, w: 0.34, h: 0.24, on: true },
-  map: { x: 0.65, y: 0.39, w: 0.34, h: 0.59, on: true },
+  elev: { x: 0.65, y: 0.13, w: 0.34, h: 0.365, on: true },
+  map: { x: 0.65, y: 0.52, w: 0.34, h: 0.46, on: true },
   scatter: { x: 0.01, y: 0.6, w: 0.3, h: 0.38, on: false },
   trace: { x: 0.30, y: 0.76, w: 0.42, h: 0.22, on: false },
 };
@@ -38,8 +39,17 @@ export function initVideoScreen(api) {
   const view = new VideoView($('vStage'));
   const follower = new VideoFollower(view);
   let clips = [], net = null, cur = -1, choices = [], dirHandle = null, syncing = false, mapWhole = false;
-  let layout = { ...(isPhone() ? PHONE_LAYOUT : DEFAULT_LAYOUT), ...store.get('videoLayout', {}) };
-  if (!store.get('videoLayout', {}).elev) layout.numbers = { ...layout.numbers, w: Math.max(layout.numbers.w, 0.44) };   // room for the new numbers
+  const savedLayout = store.get('videoLayout', {});
+  let layout = { ...(isPhone() ? PHONE_LAYOUT : DEFAULT_LAYOUT), ...savedLayout };
+  // Give the axes more room on layouts that still use the old default positions.
+  const old = savedLayout.elev;
+  if (old?.x === 0.735 && old.y === 0.395 && old.w === 0.255 && old.h === 0.115) {
+    layout.elev = { ...DEFAULT_LAYOUT.elev, on: old.on };
+  } else if (old?.x === 0.65 && old.y === 0.13 && old.w === 0.34 && old.h === 0.24) {
+    layout.elev = { ...PHONE_LAYOUT.elev, on: old.on };
+    const map = savedLayout.map;
+    if (map?.x === 0.65 && map.y === 0.39 && map.w === 0.34 && map.h === 0.59) layout.map = { ...PHONE_LAYOUT.map, on: map.on };
+  }
   const savedView = store.get('videoView', null);
   if (savedView) Object.assign(view, savedView);
   view.onViewChange = () => store.set('videoView', { yaw: view.yaw, pitch: view.pitch, fov: view.fov });
@@ -49,6 +59,9 @@ export function initVideoScreen(api) {
   function place(p) {
     const L = layout[p.dataset.panel];
     Object.assign(p.style, { left: `${L.x * 100}%`, top: `${L.y * 100}%`, width: `${L.w * 100}%`, height: `${L.h * 100}%` });
+    if (p.dataset.panel === 'numbers' && L.x < 0.4 && L.y <= 0.12) {
+      p.style.top = `max(${L.y * 100}%, var(--v-controls-bottom, 0px))`;
+    }
     p.style.display = L.on ? '' : 'none';
   }
   function saveLayout() { store.set('videoLayout', layout); }
@@ -57,7 +70,7 @@ export function initVideoScreen(api) {
     const name = p.dataset.panel, head = p.querySelector('.fhead'), grip = p.querySelector('.grip');
     head.querySelector('.fclose').onclick = () => { layout[name] = { ...layout[name], on: false }; place(p); saveLayout(); fillPanelMenu(); };
     const drag = (el, resize) => el.addEventListener('pointerdown', e => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button, #vProfileControls')) return;
       e.preventDefault(); el.setPointerCapture(e.pointerId);
       const W = screen.clientWidth, H = screen.clientHeight, L0 = { ...layout[name] }, x0 = e.clientX, y0 = e.clientY;
       const move = ev => {
@@ -84,7 +97,7 @@ export function initVideoScreen(api) {
   $('vPanelsReset').onclick = () => { layout = JSON.parse(JSON.stringify(isPhone() ? PHONE_LAYOUT : DEFAULT_LAYOUT)); panels.forEach(place); saveLayout(); fillPanelMenu(); draw(); };
   $('btnPanels').onclick = () => { fillPanelMenu(); $('dlgPanels').showModal(); };
   $('vPanelsClose').onclick = () => $('dlgPanels').close();
-  $('btnLook').onclick = () => view.resetView(clips[cur]?.forward || 0);
+  $('btnLook').onclick = () => view.resetView(clips[cur]?.forward || 0, clips[cur]?.lookUp ?? -0.08);
   // horizon correction, per ride (all chapters)
   function updateLevel() {
     $('lvRoll').value = Math.round(view.roll * 1800 / Math.PI) / 10; $('lvTilt').value = Math.round(view.tilt * 1800 / Math.PI) / 10;
@@ -129,6 +142,257 @@ export function initVideoScreen(api) {
     hideTimer = setTimeout(() => { if (api.running && document.body.dataset.mode === 'video' && !syncing) document.body.classList.add('chromeless'); }, 4000); };
   ['pointermove', 'pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, wake));
 
+  // ---------------------------------------------------------------- playback and overlays
+  const playback = $('vPlayback'), profile = $('vElev'), moveMe = $('vMoveMe'), opacity = $('vOpacity');
+  const header = document.querySelector('header');
+  const controlsSize = new ResizeObserver(() => {
+    screen.style.setProperty('--v-header-height', `${header.offsetHeight}px`);
+    document.body.style.setProperty('--v-controls-bottom', `${header.offsetHeight + playback.offsetHeight + 12}px`);
+  });
+  controlsSize.observe(header);
+  controlsSize.observe(playback);
+  function setOpacity() { screen.style.setProperty('--v-panel-opacity', opacity.value / 100); }
+  opacity.value = store.get('videoOverlayOpacity', 58);
+  setOpacity();
+  opacity.oninput = setOpacity;
+  opacity.onchange = () => store.set('videoOverlayOpacity', +opacity.value);
+
+  const clamp = (value, max) => Math.max(0, Math.min(max, value));
+  let pendingSeek = false;
+  function activeClip() {
+    const c = clips[cur];
+    return c && c.ref === api.ref ? c : null;
+  }
+  function seekRoute(distance, moveRider) {
+    if (!api.ref?.total || syncing) return;
+    if (moveRider || api.replaying) pendingSeek = true;
+    api.jumpGhostTo(distance, moveRider);
+  }
+  function skip(seconds, moveRider, from) {
+    const ref = api.ref;
+    if (!ref?.total || syncing) return;
+    const distance = clamp(from, ref.total);
+    const c = activeClip();
+    const current = c?.videoTime(distance);
+    if (!Number.isFinite(current) || !c.covers(distance)) {
+      seekRoute(ref.distAtElapsed(ref.elapsedAt(distance) + seconds), moveRider);
+      return;
+    }
+    // Chapter times are local to each file. Carry any remaining seconds into
+    // the neighbouring file, or clamp to the first/last frame of the ride video.
+    const chapters = c.chapters || [c];
+    let i = chapters.indexOf(c), time = current + seconds;
+    while (time < 0 && i > 0) time += chapters[--i].duration;
+    while (chapters[i].duration && time > chapters[i].duration && i < chapters.length - 1) time -= chapters[i++].duration;
+    seekRoute(chapters[i].distAtVideo(clamp(time, chapters[i].duration || Infinity)), moveRider);
+  }
+  $('vBack15').onclick = () => skip(-15, true, api.posNow());
+  $('vForward15').onclick = () => skip(15, true, api.posNow());
+
+  const MIN_DISTANCE_VIEW = 50;
+  let scrubPointer = null, distanceZoom = null, distanceFrame = 0;
+  function visibleDistance(ref) {
+    return distanceZoom?.ref === ref ? distanceZoom.range : [0, ref?.total ?? 0];
+  }
+  function profileFraction(clientX) {
+    const { left, width, height } = profile.getBoundingClientRect();
+    const { L, R } = D.videoProfileBox(Math.round(width), Math.round(height));
+    return R > L ? clamp((clientX - left - L) / (R - L), 1) : 0;
+  }
+  function scrub(event) {
+    const [start, end] = visibleDistance(api.ref);
+    seekRoute(start + (end - start) * profileFraction(event.clientX), moveMe.checked);
+  }
+  profile.addEventListener('wheel', event => {
+    const ref = api.ref;
+    if (!ref?.total || syncing || event.ctrlKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? profile.clientHeight : 1;
+    const [start, end] = visibleDistance(ref), span = end - start;
+    const ratio = profileFraction(event.clientX);
+    const nextSpan = Math.min(ref.total, Math.max(MIN_DISTANCE_VIEW, span * Math.exp(event.deltaY * unit / 300)));
+    if (nextSpan === span) return;
+    const nextStart = clamp(start + (span - nextSpan) * ratio, ref.total - nextSpan);
+    distanceZoom = nextSpan === ref.total ? null : { ref, range: [nextStart, nextStart + nextSpan] };
+    wake();
+    if (!distanceFrame) distanceFrame = requestAnimationFrame(() => {
+      distanceFrame = 0;
+      if (document.body.dataset.mode === 'video' && layout.elev.on && !syncing && chartScales) drawProfile();
+    });
+  }, { passive: false });
+  profile.addEventListener('pointerdown', event => {
+    if (scrubPointer != null || event.button !== 0 || !api.ref?.total || syncing) return;
+    scrubPointer = event.pointerId;
+    profile.focus({ preventScroll: true });
+    profile.setPointerCapture(scrubPointer);
+    scrub(event);
+  });
+  profile.addEventListener('pointermove', event => {
+    if (event.pointerId === scrubPointer && api.ref?.total) scrub(event);
+  });
+  profile.addEventListener('lostpointercapture', event => {
+    if (event.pointerId === scrubPointer) scrubPointer = null;
+  });
+  profile.addEventListener('keydown', event => {
+    if (!api.ref?.total || syncing) return;
+    const seconds = { ArrowLeft: -15, ArrowDown: -15, ArrowRight: 15, ArrowUp: 15 }[event.key];
+    if (!seconds && event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (seconds) {
+      const from = moveMe.checked ? api.posNow() : lastState?.ghost ?? 0;
+      skip(seconds, moveMe.checked, from);
+    } else seekRoute(event.key === 'Home' ? 0 : api.ref.total, moveMe.checked);
+  });
+
+  const riderPower = [], riderHr = [], riderGhost = [], traces = new Map(), refData = new WeakMap();
+  let trace = null, riderAverage = { seconds: 0, power: [], peak: 0 };
+  const average = $('vPowerAvg'), averageValue = $('vPowerAvgValue');
+  average.value = store.get('videoPowerAverageSeconds', 10);
+  let averageSeconds = +average.value;
+  function showAverage() {
+    averageValue.value = `${averageSeconds} s`;
+    average.setAttribute('aria-valuetext', `${averageSeconds} seconds`);
+  }
+  showAverage();
+  average.oninput = () => { averageSeconds = +average.value; showAverage(); draw(); };
+  average.onchange = () => store.set('videoPowerAverageSeconds', averageSeconds);
+
+  function breakPowerTrace() {
+    if (trace?.length && trace[trace.length - 1] !== null) trace.push(null);
+  }
+  function recordRider(distance, watts, hr, ghostTime) {
+    const index = riderPower.length, ref = api.ref;
+    riderPower.push(watts);
+    riderHr.push(hr);
+    riderGhost.push(ref ? { ref, time: ghostTime } : null);
+    if (!ref) { breakPowerTrace(); trace = null; return; }
+    if (!traces.has(ref)) traces.set(ref, []);
+    const points = traces.get(ref);
+    if (points !== trace) { breakPowerTrace(); trace = points; }
+    if (Number.isFinite(watts)) trace.push([Math.min(distance, ref.total), index]);
+    else breakPowerTrace();
+  }
+  function averageData(power) {
+    const values = D.averageWatts(power, averageSeconds);
+    return { seconds: averageSeconds, power: values, peak: D.typicalPowerPeak(values) };
+  }
+  function referenceData(ref) {
+    if (!ref?.total) return null;
+    if (!refData.has(ref)) {
+      const distance = [], raw = [], hr = [];
+      for (let t = 0; t <= Math.ceil(ref.totalTime); t++) {
+        const d = ref.distAtTime(Math.min(t, ref.totalTime));
+        distance.push(d);
+        if (ref.hasPower) raw.push(ref.at('p', d));
+        if (ref.prof.hr) hr.push(ref.at('hr', d));
+      }
+      let low = Infinity, high = -Infinity;
+      for (const meters of ref.prof.a || []) {
+        const feet = meters / 0.3048;
+        low = Math.min(low, feet); high = Math.max(high, feet);
+      }
+      const bottom = Math.floor(low / 25) * 25;
+      const elevation = ref.hasAlt ? [bottom, Math.max(bottom + 50, Math.ceil(high / 25) * 25)] : null;
+      refData.set(ref, { distance, raw, hr, elevation });
+    }
+    const data = refData.get(ref);
+    if (data.seconds !== averageSeconds) Object.assign(data, averageData(data.raw));
+    return data;
+  }
+  function sampleIndex(ref, time) {
+    if (time >= ref.totalTime) return Math.ceil(ref.totalTime);
+    return Math.max(0, Math.floor(time + 1e-6));
+  }
+  const TRACE_SECONDS = 600;
+  function videoTrace(ghost, now) {
+    if (!riderPower.length || api.S.replay) {
+      const end = now + 1, start = Math.max(0, end - TRACE_SECONDS);
+      return {
+        power: Array(end - start).fill(null), hr: [],
+        refPower: ghost?.power.slice(start, end) || [], refHr: ghost?.hr.slice(start, end) || [],
+      };
+    }
+    const start = Math.max(0, riderPower.length - TRACE_SECONDS);
+    const refPower = [], refHr = [];
+    for (let i = start; i < riderGhost.length; i++) {
+      const sample = riderGhost[i];
+      const data = referenceData(sample?.ref);
+      const t = data ? sampleIndex(sample.ref, sample.time) : 0;
+      refPower.push(data?.power[t] ?? null);
+      refHr.push(data?.hr[t] ?? null);
+    }
+    return { power: riderAverage.power.slice(start), hr: riderHr.slice(start), refPower, refHr };
+  }
+
+  const scaleHandles = [...screen.querySelectorAll('.vaxis')];
+  const profileGraph = profile.parentElement;
+  const scaleLimits = { elevation: [25, 60000], power: [100, 5000] };
+  let chartBox = null, chartScales = null, elevationZoom = null, powerZoom = null, zoomDrag = null;
+  function adjustScale(axis, range, fixLow, span) {
+    const [min, max] = scaleLimits[axis];
+    span = Math.max(min, Math.min(max, span));
+    if (axis === 'power') powerZoom = span;
+    else elevationZoom = { ref: api.ref, range: fixLow ? [range[0], range[0] + span] : [range[1] - span, range[1]] };
+    draw();
+  }
+  function resetScale(axis) {
+    if (axis === 'power') powerZoom = null;
+    else elevationZoom = null;
+    draw();
+  }
+  for (const handle of scaleHandles) {
+    const axis = handle.dataset.axis, mark = +handle.dataset.mark;
+    const fixLow = axis === 'power' || mark === 1000;
+    const [min, max] = scaleLimits[axis];
+    handle.setAttribute('aria-valuemin', min);
+    handle.setAttribute('aria-valuemax', max);
+    handle.addEventListener('pointerdown', event => {
+      if (zoomDrag || event.button !== 0 || !chartBox || syncing) return;
+      handle.focus({ preventScroll: true });
+      handle.setPointerCapture(event.pointerId);
+      zoomDrag = { handle, pointer: event.pointerId, y: event.clientY, range: chartScales[axis], height: chartBox.B - chartBox.T };
+    });
+    handle.addEventListener('pointermove', event => {
+      if (zoomDrag?.handle !== handle || zoomDrag.pointer !== event.pointerId) return;
+      const { y, range, height } = zoomDrag, dy = event.clientY - y;
+      const span = range[1] - range[0], delta = fixLow ? dy : -dy;
+      const fromFixedEdge = (fixLow ? mark - range[0] : range[1] - mark) * height / span;
+      // Use the plotted mark as the grip when it is visible. Edge grips still
+      // zoom smoothly when their numbered mark is outside the current range.
+      const nextSpan = fromFixedEdge > 2 && fromFixedEdge <= height
+        ? span * fromFixedEdge / Math.max(2, fromFixedEdge - delta)
+        : span * Math.exp(3 * delta / height);
+      adjustScale(axis, range, fixLow, nextSpan);
+    });
+    handle.addEventListener('lostpointercapture', event => {
+      if (zoomDrag?.pointer === event.pointerId) zoomDrag = null;
+    });
+    handle.addEventListener('dblclick', () => resetScale(axis));
+    handle.addEventListener('keydown', event => {
+      if (!['ArrowUp', 'ArrowDown', 'Home'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Home') { resetScale(axis); return; }
+      const range = chartScales?.[axis];
+      if (range) adjustScale(axis, range, fixLow, (range[1] - range[0]) * (event.key === 'ArrowUp' ? 0.8 : 1.25));
+    });
+  }
+  function placeScaleHandles() {
+    if (chartBox) profileGraph.style.setProperty('--v-axis-width', `${chartBox.L}px`);
+    for (const handle of scaleHandles) {
+      const axis = handle.dataset.axis, mark = chartBox?.marks[axis]?.[handle.dataset.mark];
+      handle.hidden = !mark;
+      if (!mark) continue;
+      const [lo, hi] = chartScales[axis];
+      handle.style.top = `${mark.y}px`;
+      handle.dataset.edge = mark.edge;
+      handle.setAttribute('aria-valuenow', Math.round(hi - lo));
+      handle.setAttribute('aria-valuetext', `${Math.round(lo)} to ${Math.round(hi)} ${axis === 'power' ? 'watts' : 'feet'}`);
+    }
+  }
+
   // ---------------------------------------------------------------- clips
   async function refreshClips(files) {
     const known = new Map((await loadClips()).map(c => [c.id, c]));
@@ -140,13 +404,15 @@ export function initVideoScreen(api) {
       (clips.length ? `${clips.length} clip${clips.length > 1 ? 's' : ''} ready.` : unmatched.length ? '' : 'No videos found.') +
       (unmatched.length ? ` ${unmatched.length} video${unmatched.length > 1 ? 's need' : ' needs'} its ride chosen below.` : '');
     fillClipList();
-    // streets for each clip (online, once)
-    for (const c of clips) {
-      const have = await loadStreets('clip:' + c.id);
-      if (!(have && have.ways.length) && navigator.onLine && c.ref.hasRoute) {
-        try { await saveStreets('clip:' + c.id, await downloadStreets(c.prof)); } catch (e) { /* later */ }
+    // streets for each clip (online, once), in the background: riding can start meanwhile
+    (async () => {
+      for (const c of clips) {
+        const have = await loadStreets('clip:' + c.id);
+        if (!(have && have.ways.length) && navigator.onLine && c.ref.hasRoute) {
+          try { await saveStreets('clip:' + c.id, await downloadStreets(c.prof)); } catch (e) { /* later */ }
+        }
       }
-    }
+    })();
   }
   let unmatched = [], rideChoices = [];
   function fillClipList() {
@@ -227,7 +493,62 @@ export function initVideoScreen(api) {
   $('libChoose').onclick = async () => { try { await chooseLibrary(); await showLibrary(true); } catch (e) { if (e.name !== 'AbortError') $('libNote').textContent = e.message; } };
   $('libOpen').onclick = () => showLibrary(true);
 
-  $('btnClips').onclick = () => { fillClipList(); $('dlgClips').showModal(); showLibrary(false); };
+  // ---------------------------------------------------------------- online rides (streamed)
+  async function showOnline() {
+    const rides = await listOnline();
+    $('onlineBox').style.display = rides.length ? '' : 'none';
+    if (!rides.length) return;
+    $('onlineNote').textContent = 'Streamed from this site: nothing to download first.';
+    const box = $('onlineList'); box.innerHTML = '';
+    for (const r of rides) {
+      const row = document.createElement('div'); row.className = 'cliprow librow';
+      row.innerHTML = `<div><span class="lib-title"></span><br><span class="muted"></span></div>`;
+      row.querySelector('.lib-title').textContent = r.title;
+      row.querySelector('.muted').textContent = r.note || `${(r.file.size / 1e6).toFixed(0)} MB`;
+      const go = document.createElement('button'); go.className = 'primary'; go.textContent = 'Ride this';
+      go.onclick = async () => {
+        $('onlineNote').textContent = `Opening ${r.title}…`;
+        try { await openOnline(r); $('dlgClips').close(); }
+        catch (e) { $('onlineNote').textContent = `Could not open ${r.title}: ${e.message}`; }
+      };
+      row.append(go); box.appendChild(row);
+    }
+  }
+
+  // open a streamed ride; its forward direction (from rides/index.json) unless you've set your own
+  async function openOnline(r) {
+    await refreshClips([r.file]);
+    const i = clips.findIndex(c => c.file === r.file);
+    if (i < 0) throw new Error('no ride data in this video');
+    const c = clips[i];
+    if (r.forward != null && !c.forward) {
+      for (const m of c.chapters || [c]) { m.forward = r.forward * Math.PI / 180; await saveClip(m); }
+    }
+    if (r.lookUp != null) for (const m of c.chapters || [c]) m.lookUp = r.lookUp * Math.PI / 180;
+    startClip(i, Math.max(0, c.videoRange[0]));
+  }
+
+  // a link straight to one ride: …/?ride=RideVideo_….mp4#video opens it and offers the sensors
+  const linked = new URLSearchParams(location.search).get('ride');
+  if (linked) (async () => {
+    if (location.hash !== '#video') location.hash = 'video';
+    $('readyTitle').textContent = 'Opening the ride…';
+    $('dlgReady').showModal();
+    try {
+      const r = (await listOnline()).find(x => x.file.name === linked);
+      if (!r) throw new Error(`${linked} is not among the rides on this site`);
+      await openOnline(r);
+      // a shared ride: the trainer follows the road unless you've chosen otherwise
+      if (api.ctlMode === 'off') window.__rideDisplay?.setCtlMode('grade');
+      $('readyTitle').textContent = r.title;
+      $('readyNote').textContent = 'Connect your trainer and heart-rate strap (Chrome asks which device), then press Start when you ride. The trainer follows the road\'s slope (Resistance: route grade).';
+    } catch (e) { $('readyTitle').textContent = 'Could not open the ride'; $('readyNote').textContent = e.message; }
+  })();
+  const relay = (btn, target) => { $(btn).onclick = () => { $(target).click(); $(btn).textContent = $(btn).textContent.replace(/^Connect/, 'Connecting'); }; };
+  relay('readyTrainer', 'btnTrainer'); relay('readyHr', 'btnHr'); relay('readyCad', 'btnCad');
+  $('readyGo').onclick = () => $('dlgReady').close();
+
+  $('btnClips').onclick = () => { fillClipList(); $('dlgClips').showModal(); showLibrary(false); showOnline(); };
   $('vClipsClose').onclick = () => $('dlgClips').close();
   $('vFolder').style.display = folderPickerAvailable() ? '' : 'none';
   $('vFolder').onclick = async () => {
@@ -254,10 +575,11 @@ export function initVideoScreen(api) {
     const g = clips[i].chapters || [clips[i]];
     const pick = g.find(m => m.covers(p)) || clips[i];
     i = clips.indexOf(pick);
+    pendingSeek = false;
     cur = i; setTimeout(updateTurnBtn);
     const c = clips[i];
     view.load(c.url);
-    view.resetView(c.forward || 0); applyClipView(c);
+    view.resetView(c.forward || 0, c.lookUp ?? -0.08); applyClipView(c);
     api.switchRef(c.ref, p, 'clip:' + c.id);
     $('vMsg').textContent = '';
     choices = [];
@@ -293,6 +615,7 @@ export function initVideoScreen(api) {
     const lookOff = view.yaw - (clips[cur].forward || 0);      // keep where you were looking
     const g = clips[ch.clip].chapters || [clips[ch.clip]];
     const cand = g.find(m => { const q = net.transfer(cur, api.pos, clips.indexOf(m)); return q != null && m.covers(q); }) || clips[ch.clip];
+    pendingSeek = false;
     cur = clips.indexOf(cand); setTimeout(updateTurnBtn);
     const c = clips[cur];
     view.load(c.url);
@@ -311,7 +634,7 @@ export function initVideoScreen(api) {
   // Find a recognisable spot in the video, then click it on the map.
   let syncClip = -1;
   function openSync(i) {
-    syncing = true; syncClip = i; syncChanged = false;
+    syncing = true; pendingSeek = false; syncClip = i; syncChanged = false;
     const c = clips[i];
     if (cur !== i) { cur = i; view.load(c.url); api.switchRef(c.ref, Math.max(0, c.videoRange[0]), 'clip:' + c.id); }
     screen.classList.add('syncing');
@@ -394,11 +717,17 @@ export function initVideoScreen(api) {
     if (document.body.dataset.mode !== 'video' || syncing || cur < 0) return;
     const c = clips[cur];
     if (!c || c.ref !== api.ref) return;
-    const p = api.posNow();
+    const p = pendingSeek ? api.pos : api.posNow();
     // past the end (or before the start) of this chapter: switch to the chapter that has it
     if (c.chapters && c.chapters.length > 1 && !c.covers(p)) {
-      const next = c.chapters.find(m => m !== c && m.covers(p));
-      if (next) {
+      let next = c.chapters.find(m => m.covers(p));
+      if (!next && pendingSeek) {
+        // An explicit seek can land on route points beyond both video endpoints.
+        const first = c.chapters[0], last = c.chapters[c.chapters.length - 1];
+        if (p < first.videoRange[0]) next = first;
+        else if (p > last.videoRange[1]) next = last;
+      }
+      if (next && next !== c) {
         const lookYaw = view.yaw;
         cur = clips.indexOf(next); view.load(next.url); view.yaw = lookYaw; applyClipView(next);
         return;
@@ -409,6 +738,14 @@ export function initVideoScreen(api) {
     let dvd = (c.videoTime(p + 5) - c.videoTime(p - 5)) / 10;
     if (!Number.isFinite(dvd)) dvd = 1 / Math.max(1, api.live.speedNow || 1);
     const flow = api.running && api.live.moving ? Math.max(0, Math.min(4, dvd * (api.live.speedNow || 0))) : 0;
+    if (pendingSeek && view.ready && !view.video.seeking) {
+      pendingSeek = false;
+      if (Number.isFinite(target)) {
+        const v = view.video;
+        const time = clamp(target, v.duration || Infinity);
+        if (Math.abs(time - v.currentTime) > 0.02) v.currentTime = time;
+      }
+    }
     follower.update(target, flow);
     // video exported with World Lock: its picture keeps the direction the camera
     // had when recording started, so turn the view by how much the road has turned since
@@ -425,6 +762,20 @@ export function initVideoScreen(api) {
   // ---------------------------------------------------------------- drawing
   let lastState = null;
   function render(state) { lastState = state; draw(); }
+  function drawProfile() {
+    const ref = api.ref, { you, ghost } = lastState, data = referenceData(ref);
+    const { elevation, power: [, watts] } = chartScales;
+    const rider = (traces.get(ref) || []).map(point => point && [point[0], riderAverage.power[point[1]]]);
+    chartBox = D.drawElevationPlain(profile, ref, {
+      you, ghost, team: api.teamAt(), rider, reference: data?.power.length ? data : null, elevation, watts,
+      distanceRange: visibleDistance(ref), fmtTime: api.fmtTime,
+    });
+    // where the ghost is on the original ride: its elapsed time and distance from the start
+    const onRoute = ref?.total && ghost != null ? Math.max(0, Math.min(ghost, ref.total)) : null;
+    $('vGhostTime').textContent = onRoute != null ? api.fmtTime(ref.elapsedAt(onRoute)) : '–';
+    $('vGhostDist').textContent = onRoute != null ? `${(onRoute / 1000).toFixed(2)} km` : '–';
+    placeScaleHandles();
+  }
   function draw() {
     if (document.body.dataset.mode !== 'video' || !lastState) return;
     const { t, you, ghost, gapM, gapS, hr } = lastState;
@@ -463,7 +814,28 @@ export function initVideoScreen(api) {
       if (api.ref && gapM != null) { g.textContent = `${api.sign(gapM)} m`; g.className = 'v ' + api.gapClass(gapM); set('vGapS', `${api.sign(gapS)} s`); }
       else { g.textContent = '–'; g.className = 'v'; set('vGapS', ''); }
     }
-    if (layout.elev.on) D.drawElevationPlain($('vElev'), api.ref, you, ghost, api.teamAt());
+    const ref = api.ref, canSeek = !!ref?.total;
+    if (distanceZoom?.ref !== ref) distanceZoom = null;
+    for (const button of ['vBack15', 'vForward15', 'vPlay', 'vMoveMe']) $(button).disabled = !canSeek;
+    profile.setAttribute('aria-disabled', String(!canSeek));
+    profile.setAttribute('aria-valuemax', String(Math.round(ref?.total || 0)));
+    profile.setAttribute('aria-valuenow', String(Math.round(ghost ?? 0)));
+    profile.setAttribute('aria-valuetext', canSeek
+      ? `${((ghost ?? 0) / 1000).toFixed(2)} km, ${api.fmtTime(ref.elapsedAt(ghost ?? 0))} elapsed` : 'No ride loaded');
+    if (layout.elev.on || layout.scatter.on || layout.trace.on) {
+      const data = referenceData(ref);
+      if (riderAverage.seconds !== averageSeconds || riderAverage.power.length !== riderPower.length) riderAverage = averageData(riderPower);
+      const now = data && ghost != null ? sampleIndex(ref, ref.timeAt(ghost)) : -1;
+      const autoWatts = Math.max(150, Math.ceil(Math.max(data?.peak ?? 0, riderAverage.peak) / 50) * 50);
+      const watts = powerZoom ?? Math.min(scaleLimits.power[1], autoWatts);
+      if (elevationZoom?.ref !== ref) elevationZoom = null;
+      const elevation = elevationZoom?.range ?? data?.elevation;
+      chartScales = { elevation, power: [0, watts] };
+      if (layout.elev.on) drawProfile();
+      if (layout.scatter.on) D.drawScatter($('vScatter'), riderAverage.power, riderHr, riderPower.length - 1,
+        { avg: averageSeconds, comparison: { ghost: data ? { power: data.power, hr: data.hr, now } : null, maxWatts: watts } });
+      if (layout.trace.on) D.drawTrace($('vTrace'), videoTrace(data, now), { window: TRACE_SECONDS, maxWatts: watts });
+    }
     const c = clips[cur];
     const vidAt = c && c.ref === api.ref && view.ready ? c.distAtVideo(view.video.currentTime) : null;
     if (layout.map.on) {
@@ -471,10 +843,10 @@ export function initVideoScreen(api) {
       $('vMapInfo').textContent = vidAt == null ? '' :
         `video ${fmtMin(view.video.currentTime)} = ${(vidAt / 1000).toFixed(2)} km · you ${((you ?? 0) / 1000).toFixed(2)} km · ghost ${((ghost ?? 0) / 1000).toFixed(2)} km`;
     }
-    if (layout.scatter.on) D.drawScatter($('vScatter'), S.power, S.hr, S.power.length - 1, { avg: 10 });
-    if (layout.trace.on) D.drawTrace($('vTrace'), S, { window: 600 });
   }
-  new ResizeObserver(() => draw()).observe(screen);
+  const resize = new ResizeObserver(() => draw());
+  resize.observe(screen);
+  resize.observe(profile);
   setInterval(() => { if (document.body.dataset.mode === 'video' && !view.video.paused) draw(); }, 400);
 
   async function enter() {
@@ -486,9 +858,14 @@ export function initVideoScreen(api) {
     wake();
   }
   function leave() { view.video.pause(); document.body.classList.remove('chromeless'); }
-  function onNewRide() { choices = []; dismissed.clear(); showJunction(); }
+  function onNewRide() {
+    riderPower.length = riderHr.length = riderGhost.length = 0;
+    riderAverage = { seconds: 0, power: [], peak: 0 };
+    traces.clear(); trace = null;
+    choices = []; dismissed.clear(); showJunction();
+  }
 
   // tests
   window.__video = { get clips() { return clips; }, get cur() { return cur; }, get choices() { return choices; }, view, follower, startClip, takeTurn, refreshClips, openSync, net: () => net };
-  return { render, onTick, enter, leave, onNewRide };
+  return { render, onTick, enter, leave, onNewRide, recordRider, breakPowerTrace };
 }

@@ -46,7 +46,7 @@
   /* ---------- tablet: trainer screen ---------- */
   #trainer { flex:1; display:none; flex-direction:column; gap:10px; padding:10px; min-height:0; }
   body[data-mode=trainer] #trainer { display:flex; }
-  .tiles { display:grid; grid-template-columns: repeat(7, 1fr); gap:10px; }
+  .tiles { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:10px; }
   .tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:8px 12px; }
   .tile .v { font-size:clamp(28px, 3.6vw, 54px); font-weight:700; line-height:1.05; font-variant-numeric: tabular-nums; }
   .tile .sub { font-size:14px; color:var(--muted); font-variant-numeric: tabular-nums; min-height:18px; }
@@ -60,12 +60,10 @@
   .ff { flex:1; min-width:0; accent-color:var(--ghost); }
   .ffme { display:flex; align-items:center; gap:3px; white-space:nowrap; }
   .ffl { min-width:4.5em; text-align:right; font-variant-numeric:tabular-nums; }
-  .elevbody { display:flex; flex-direction:column; }
-  .elevbody canvas { flex:1; min-height:0; width:100%; }
   .stats { display:grid; grid-template-columns: repeat(3, 1fr); gap:4px 10px; font-size:13px; margin-bottom:6px; }
   .stats b { display:block; font-size:20px; font-variant-numeric: tabular-nums; }
   @media (max-width: 1100px) {
-    .tiles { grid-template-columns: repeat(4, 1fr); }
+    .tiles { grid-auto-flow:row; grid-template-columns: repeat(4, 1fr); }
     .board { grid-template-columns: 1fr 1fr; grid-template-rows: 1.2fr 1fr 1fr;
       grid-template-areas: "map scatter" "trace trace" "steps steps"; }
   }
@@ -123,7 +121,8 @@
   body[data-mode=video] header { position:fixed; top:0; left:0; right:0; z-index:20; background:rgba(11,15,20,.8); transition: opacity .4s; flex-wrap:nowrap; overflow-x:auto; }
   body[data-mode=video] #btnFit, body[data-mode=video] .title { display:none; }
   body[data-mode=trainer] #btnGps { display:none; }
-  body[data-mode=video] .banner { position:fixed; top:58px; left:0; right:0; z-index:19; }
+  body[data-mode=video] .banner { position:fixed; top:var(--v-controls-bottom, 92px); right:8px; max-width:min(52%, 680px);
+    z-index:19; pointer-events:none; border-radius:10px; }
   body.chromeless header, body.chromeless .banner { opacity:0; pointer-events:none; }
   body.chromeless { cursor:none; }
   #vStage { position:absolute; inset:0; }
@@ -131,8 +130,64 @@
   #vStage canvas.sphere { position:absolute; inset:0; width:100%; height:100%; display:none; cursor:grab; touch-action:none; }
   #vStage[data-kind="360"] canvas.sphere { display:block; }
   #vStage[data-kind="360"] video.flatvideo { opacity:0; pointer-events:none; }
+  #vPlayback { position:absolute; z-index:13; left:max(8px, env(safe-area-inset-left)); top:calc(var(--v-header-height, 48px) + 6px);
+    display:flex; flex-wrap:wrap; align-items:center; gap:5px; max-width:calc(100% - 16px); padding:4px 6px;
+    color:#f2f5f8; background:rgba(11,15,20,.8); border-radius:10px; font-size:11px; }
+  #vPlayback label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
+  .float[data-panel=elev] { min-height:124px; container-type:inline-size; }
+  .float[data-panel=elev] .fhead { gap:5px; padding-left:8px; padding-right:5px; }
+  .float[data-panel=elev] .fhead > span { font-size:10px; letter-spacing:.025em; line-height:1.15; text-shadow:0 1px 2px #000; }
+  .float[data-panel=elev] .fhead .fclose { margin-left:0; }
+  body.chromeless .float[data-panel=elev] .fhead { opacity:1; }
+  #vProfileControls { display:flex; flex:none; align-items:center; gap:3px; margin-left:auto; cursor:default; }
+  #vProfileControls button { padding:2px 5px; min-height:24px; white-space:nowrap; }
+  #vProfileControls #vPlay { width:23px; padding-inline:0; }
+  #vProfileControls button:disabled { opacity:.45; }
+  #vProfileControls label { display:flex; align-items:center; gap:3px; text-transform:none; letter-spacing:0; cursor:default; }
+  #vOpacity, #vPowerAvg { margin:0; accent-color:var(--ghost); cursor:pointer; }
+  #vOpacity { width:42px; }
+  .vprofilebody { display:flex; flex-direction:column; gap:2px; padding-bottom:5px; }
+  .vprofilegraph { flex:1; min-height:0; position:relative; }
+  .vaxis { position:absolute; width:calc(var(--v-axis-width, 40px) + 4px); transform:translateY(-50%); min-height:16px;
+    display:flex; align-items:center; justify-content:flex-start; gap:3px; padding:0; border:0; border-radius:3px;
+    background:none; color:#e4e8ef; font-size:9px; font-variant-numeric:tabular-nums; text-shadow:0 1px 2px #000;
+    cursor:ns-resize; touch-action:none; }
+  .vaxis[hidden] { display:none; }
+  .vaxis[data-axis=elevation] { left:0; flex-direction:row-reverse; }
+  .vaxis[data-axis=power] { right:0; color:var(--ghost); }
+  .vaxis::before { content:''; box-sizing:border-box; width:8px; height:8px; flex:none; border:1px solid #0b0f14; border-radius:50%; background:currentColor; }
+  .vaxis[data-edge=above] span::after { content:' ↑'; }
+  .vaxis[data-edge=below] span::after { content:' ↓'; }
+  .vaxis:focus-visible { outline:1px solid currentColor; }
+  .vplotinfo { position:absolute; z-index:2; left:calc(var(--v-axis-width, 40px) + 4px); top:16px;
+    display:flex; flex-direction:column; gap:1px; padding:2px 5px; border-radius:5px;
+    background:rgba(11,15,20,.55); pointer-events:none; }
+  .vavg { display:flex; flex:none; align-items:center; gap:4px; pointer-events:auto;
+    color:#d9dfe9; font-size:10px; white-space:nowrap; }
+  .vghostinfo { display:flex; justify-content:space-between; gap:6px; color:var(--ghost); font-size:10px; white-space:nowrap; text-shadow:0 1px 2px #000; }
+  .vghostinfo span { color:#d9dfe9; }
+  .vghostinfo b { font-weight:600; font-variant-numeric:tabular-nums; }
+  #vPowerAvg { width:64px; min-width:0; }
+  #vPowerAvgValue { min-width:2.5em; text-align:right; font-variant-numeric:tabular-nums; }
+  @container (max-width: 265px) {
+    #vProfileControls label { font-size:9px; }
+    #vOpacity { width:34px; }
+  }
+  @container (max-width: 245px) {
+    #vProfileControls label span { display:none; }
+  }
+  @container (max-width: 185px) {
+    .float[data-panel=elev] .fhead { padding-left:4px; gap:3px; }
+    .float[data-panel=elev] .fhead > span { font-size:9px; }
+    #vProfileControls button { padding-inline:2px; font-size:9px; }
+    #vOpacity { width:28px; }
+    #vPowerAvg { width:48px; }
+  }
+  #vElev { display:block; width:100%; height:100%; touch-action:pan-y; }
+  #vElev[aria-disabled=false] { cursor:ew-resize; }
+  #vElev:focus-visible { outline:2px solid var(--ghost); outline-offset:-2px; }
   .vmsg { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); color:#fff; font-size:22px; text-shadow:0 2px 8px #000; text-align:center; pointer-events:none; z-index:5; }
-  .float { position:absolute; z-index:10; background:rgba(11,15,20,.58); border:1px solid rgba(255,255,255,.12); border-radius:14px;
+  .float { position:absolute; z-index:10; background:rgba(11,15,20,var(--v-panel-opacity,.58)); border:1px solid rgba(255,255,255,.12); border-radius:14px;
     display:flex; flex-direction:column; min-width:120px; min-height:80px; overflow:hidden; }
   .fhead { display:flex; align-items:center; gap:8px; padding:4px 8px 2px 10px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); cursor:move; touch-action:none; user-select:none; }
   .fhead .fclose { margin-left:auto; background:none; border:none; color:var(--muted); padding:0 4px; font-size:15px; cursor:pointer; }
@@ -145,7 +200,10 @@
   .vnums .label { font-size:10px; }
   .vnums .v { white-space:nowrap; font-size:clamp(18px, 2.6vw, 44px); font-weight:700; line-height:1.05; font-variant-numeric:tabular-nums; text-shadow:0 1px 4px #000; }
   /* no Web Bluetooth (iPhone): no sensor or trainer controls, Play still works */
-  body.nobt header #btnHr, body.nobt header #btnTrainer, body.nobt header #btnCad, body.nobt header #ctlMode, body.nobt header #btnBrake { display:none; }
+  body.nobt header #btnHr, body.nobt header #btnTrainer, body.nobt header #btnCad, body.nobt header #btnOx, body.nobt header #ctlMode, body.nobt header #btnBrake { display:none; }
+  @media (max-height: 500px), (max-width: 640px) {
+    body[data-mode=video] .banner { top:auto; bottom:8px; left:8px; right:auto; max-width:60%; }
+  }
   @media (max-height: 500px) {
     body[data-mode=video] header { padding:4px 8px; gap:6px; }
     body[data-mode=video] header button, body[data-mode=video] header select { padding:4px 10px; font-size:13px; }
@@ -170,7 +228,7 @@
   #vSync .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
   #vSyncMap { flex:1; min-height:120px; cursor:crosshair; }
   #vSyncSlider { flex:1; }
-  .syncing .float[data-panel], .syncing .junction { display:none !important; }
+  .syncing .float[data-panel], .syncing .junction, .syncing #vPlayback { display:none !important; }
   .cliprow { display:flex; gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); }
   .cliprow > div { flex:1; font-size:14px; }
   .riderow { flex-wrap:wrap; }
@@ -212,6 +270,19 @@
   dialog p { color:var(--muted); font-size:14px; line-height:1.4; }
   #refInfo { color:var(--text); }
   .err { color:var(--red); }
+  /* dark screen (keeps recording) and the raw-recording marker */
+  #dark { position:fixed; inset:0; background:#000; z-index:1000; display:none; touch-action:none; }
+  #dark.show { display:block; }
+  #darkHint { position:absolute; left:0; right:0; top:45%; text-align:center; color:#555; font-size:18px; opacity:0; transition:opacity .3s; }
+  #darkHint.show { opacity:1; }
+  #rawDot { position:fixed; right:8px; bottom:calc(64px + env(safe-area-inset-bottom)); z-index:20; color:var(--red); font-size:12px; font-weight:700; pointer-events:none; }
+  .gfoot button.darkbtn { flex:0 0 52px; }
+  /* pulse oximeter: the device's own two-colour screen, large */
+  button.oxview { padding:0 6px; font-size:11px; border-radius:6px; margin-left:4px; text-transform:none; letter-spacing:0; }
+  .oxlink { cursor:pointer; }
+  #dlgOx { max-width:760px; background:#000; }
+  #oxScreen { width:100%; height:min(56vh, 400px); background:#000; border-radius:10px; }
+  #oxHex { font-family: ui-monospace, Menlo, monospace; font-size:12px; color:var(--muted); white-space:pre; overflow-x:auto; margin:8px 0 0; min-height:4.5em; }
 </style>
 </head>
 <body data-mode="trainer">
@@ -220,6 +291,7 @@
   <button id="btnHr" class="chip" data-short="HR" data-state="off">HR strap</button>
   <button id="btnTrainer" class="chip wide" data-state="off">Trainer</button>
   <button id="btnCad" class="chip" data-short="Cad" data-state="off">Cadence</button>
+  <button id="btnOx" class="chip" data-short="O2" data-state="off" title="Bluetooth fingertip pulse oximeter (SpO2)">SpO2</button>
   <button id="btnGps" class="chip" data-state="off">GPS</button>
   <button id="btnRef"><span class="refname" id="refName">No reference</span></button>
   <select id="ctlMode" class="wide" title="Who sets the trainer's resistance">
@@ -248,6 +320,7 @@
       <div id="fixedRow" style="display:none;gap:6px;align-items:center;margin-top:4px"><button id="wDown">−10</button><b id="fixedW" style="min-width:60px;text-align:center">150 W</b><button id="wUp">+10</button></div></div>
     <div class="tile"><div class="label">Heart rate</div><div class="v" id="tHr">–</div><div class="sub" id="tHrRef"></div></div>
     <div class="tile"><div class="label">Cadence</div><div class="v" id="tCad">–</div><div class="sub">rpm</div></div>
+    <div class="tile" id="tOxTile" style="display:none"><div class="label">SpO2 <button id="tOxView" class="oxview" title="Show the oximeter's own screen">▣ view</button></div><div class="v" id="tSpo2">–</div><div class="sub" id="tSpo2Sub">%</div></div>
     <div class="tile"><div class="label">Speed</div><div class="v" id="tSpeed">–</div><div class="sub" id="tSpeedRef">km/h on the route</div></div>
     <div class="tile"><div class="label">Moving time</div><div class="v" id="tTime">0:00</div><div class="sub" id="tState">press Start</div></div>
     <div class="tile"><div class="label">Distance</div><div class="v" id="tDist">0.00</div><div class="sub" id="tDistRef">km</div></div>
@@ -291,10 +364,11 @@
     <div class="gnum"><div class="label" id="gSpeedLabel">Speed km/h</div><div class="v" id="gSpeed">–</div><div class="r" id="gSpeedRef"></div></div>
     <div class="gnum"><div class="label">Power 3 s W</div><div class="v" id="gPow">–</div><div class="r" id="gPowRef"></div></div>
   </div>
-  <div class="gline"><span id="gTime">0:00</span><span id="gDist">0.00 km</span><span id="gCad"></span><span id="gLeft"></span></div>
+  <div class="gline"><span id="gTime">0:00</span><span id="gDist">0.00 km</span><span id="gCad"></span><span id="gOx" class="oxlink" title="Show the oximeter's own screen"></span><span id="gLeft"></span></div>
   <div class="gfoot">
     <button id="gStart" class="primary">Start</button>
     <button id="gResync">Reset gap</button>
+    <button id="gDark" class="darkbtn" title="Dark screen: keeps recording, double-tap to wake">☾</button>
   </div>
 </main>
 
@@ -302,6 +376,9 @@
 <main id="videoScreen">
   <div id="vStage"></div>
   <div class="vmsg" id="vMsg"></div>
+  <div id="vPlayback" role="group" aria-label="Profile scrubbing">
+    <label title="Move the video and your rider when scrubbing the profile"><input type="checkbox" id="vMoveMe" checked> me too</label>
+  </div>
   <section class="float" data-panel="numbers"><div class="fhead">Ride<button class="fclose" title="Hide">×</button></div>
     <div class="fbody"><div class="vnums">
       <div><div class="label" id="vPowerLabel">Trainer set, W</div><div class="v" id="vPower">–</div><div class="s" id="vTarget"></div></div>
@@ -314,9 +391,29 @@
       <div><div class="label">Distance</div><div class="v" id="vDist">0.00</div><div class="s">km</div></div>
       <div><div class="label">Gap to ghost</div><div class="v" id="vGap">–</div><div class="s" id="vGapS"></div></div>
     </div></div><div class="grip"></div></section>
-  <section class="float" data-panel="elev"><div class="fhead">Elevation, whole ride<button class="fclose" title="Hide">×</button></div>
-    <div class="fbody elevbody"><canvas id="vElev"></canvas>
-      <div class="ffrow"><button class="ffplay" title="Play the original ride">▶</button><input type="range" class="ff" id="ffV" min="0" max="1000" step="1" value="0" title="Move the ghost (and the team) along the route"><label class="ffme"><input type="checkbox" class="ffMe" checked> me too</label><span class="ffl" id="ffVl"></span></div></div><div class="grip"></div></section>
+  <section class="float" data-panel="elev">
+    <div class="fhead"><span>Elevation &amp; Power</span>
+      <div id="vProfileControls" role="group" aria-label="Elevation and power controls">
+        <button id="vBack15" disabled aria-label="Back 15 seconds">−15 s</button>
+        <button id="vPlay" class="ffplay" disabled aria-label="Play the original ride">▶</button>
+        <button id="vForward15" disabled aria-label="Forward 15 seconds">+15 s</button>
+        <label title="Overlay background opacity"><span>Opacity</span><input type="range" id="vOpacity" min="0" max="100" value="58" aria-label="Overlay background opacity"></label>
+      </div><button class="fclose" title="Hide">×</button>
+    </div>
+    <div class="fbody vprofilebody">
+      <div class="vprofilegraph"><canvas id="vElev" role="slider" tabindex="0" aria-label="Ride position"
+        aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" title="Drag to seek. Scroll up or down to zoom the distance axis."></canvas>
+        <button class="vaxis" data-axis="elevation" data-mark="100" role="slider" aria-orientation="vertical" aria-label="Elevation scale at 100 feet" title="Drag up or down to change the elevation scale. Double-click to reset." hidden><span>100</span></button>
+        <button class="vaxis" data-axis="elevation" data-mark="1000" role="slider" aria-orientation="vertical" aria-label="Elevation scale at 1,000 feet" title="Drag up or down to change the elevation scale. Double-click to reset." hidden><span>1,000</span></button>
+        <div class="vplotinfo">
+          <label class="vavg" for="vPowerAvg">Power avg <input type="range" id="vPowerAvg" min="1" max="60" value="10" aria-label="Power averaging time in seconds"> <output id="vPowerAvgValue" for="vPowerAvg">10 s</output></label>
+          <div class="vghostinfo" aria-live="off"><span>Ghost ride time</span> <b id="vGhostTime">–</b></div>
+          <div class="vghostinfo"><span>Ghost from start</span> <b id="vGhostDist">–</b></div>
+        </div>
+        <button class="vaxis" data-axis="power" data-mark="100" role="slider" aria-orientation="vertical" aria-label="Power scale at 100 watts" title="Drag up or down to change the power scale in both plots. Double-click to reset." hidden><span>100</span></button>
+      </div>
+    </div><div class="grip"></div>
+  </section>
   <section class="float" data-panel="map"><div class="fhead">Map<button id="mapWhole">Whole route</button><button class="fclose" title="Hide">×</button></div>
     <div class="fbody"><canvas id="vMap"></canvas><div id="vMapInfo" class="mapinfo"></div></div><div class="grip"></div></section>
   <section class="float" data-panel="scatter"><div class="fhead">Heart rate vs power<button class="fclose" title="Hide">×</button></div>
@@ -345,8 +442,23 @@
 </main>
 
 <!-- ======================= dialogs ======================= -->
+<dialog id="dlgReady">
+  <h2 id="readyTitle" style="margin-top:0">Opening the ride…</h2>
+  <p id="readyNote" class="muted"></p>
+  <div class="row" style="justify-content:flex-start; flex-wrap:wrap">
+    <button id="readyTrainer" class="primary">Connect trainer</button>
+    <button id="readyHr" class="primary">Connect heart rate</button>
+    <button id="readyCad">Connect cadence</button>
+  </div>
+  <div class="row" style="justify-content:flex-end"><button id="readyGo">Done</button></div>
+</dialog>
 <dialog id="dlgClips">
   <h2 style="margin-top:0">Ride videos</h2>
+  <div id="onlineBox" style="display:none">
+    <h3 style="margin:0 0 6px">Online rides</h3>
+    <p id="onlineNote" class="muted"></p>
+    <div id="onlineList" style="max-height:30vh; overflow:auto"></div>
+  </div>
   <div id="libBox">
     <h3 style="margin:0 0 6px">Ride library</h3>
     <div class="row" style="justify-content:flex-start; margin-top:0">
@@ -438,6 +550,14 @@
   </div>
 </dialog>
 
+<dialog id="dlgOx">
+  <canvas id="oxScreen"></canvas>
+  <div id="oxHex"></div>
+  <p id="oxNote">Put your finger in the oximeter and tap <b>SpO2</b> at the top to connect. Keep your hand still and warm: on the bike, readings while pedaling hard or gripping the bars are often too low.</p>
+  <p id="oxRaw" class="muted"></p>
+  <div class="row"><button id="oxRec">● Record raw data</button><button id="oxRawSave">Save raw CSV</button><button id="oxHexBtn">Packets</button><button id="oxClose" class="primary">Close</button></div>
+</dialog>
+
 <dialog id="dlgMenu">
   <h2 style="margin-top:0">Ride Display</h2>
   <div class="row" style="justify-content:flex-start">
@@ -462,13 +582,23 @@
     <button id="mAllTrainer">Trainer not listed? Show all devices</button>
     <button id="mAllHr">HR strap: show all devices</button>
     <button id="mAllCad">Cadence sensor: show all devices</button>
+    <button id="mAllOx">Oximeter: show all devices</button>
+    <button id="mOx">Oximeter screen</button>
   </div>
+  <div class="row" style="justify-content:flex-start">
+    <button id="mRaw">● Record raw data</button>
+    <button id="mRawSave">Save raw CSV</button>
+    <button id="mDark">Dark screen</button>
+  </div>
+  <p id="mRawInfo" class="muted"></p>
   <p>Tablet: connect the <b>HR strap</b> and the <b>trainer</b> (both over Bluetooth; the watch keeps the trainer on ANT+), press <b>Start</b> as you start the watch.<br>
   Phone: connect the <b>HR strap</b> and <b>GPS</b>, press <b>Start</b> at the spot where the original ride started.<br>
   <b>Reset gap</b> lines the ghost up with you again, like the Lap button on the watch; with gloves, use a button (see Settings → Button test).</p>
   <div class="row"><span class="muted" id="appVersion" style="margin-right:auto"></span><button id="menuClose" class="primary">Close</button></div>
 </dialog>
 
+<div id="dark"><div id="darkHint">double-tap to light up</div></div>
+<div id="rawDot" title="Raw recording running" style="display:none">● REC</div>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

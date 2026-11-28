@@ -63,7 +63,12 @@ When you load a reference, the page also downloads the streets within about 500 
 - **Full screen:** ⛶ in the top bar or the **F** key. Press F or Esc to leave.
 - **Chapters:** the GoPro splits long recordings at 4 GB (GS01xxxx, GS02xxxx…). Export each chapter and pair them all with the same ride. They then play as one continuous video, in file-name order, and only one of them needs syncing.
 - **World Lock:** export with GoPro Player's *World Lock* **off**. World Lock keeps the picture facing the direction the camera had at the start, so on a bike ride the view drifts away from the road. *Horizon Leveling* can stay on. For a video already exported with World Lock on, press **Turn with road**. The app then turns the view by how much the route has turned since the start of the video. This is saved per clip.
-- **Panels:** drag them by the title and resize them at the bottom-right corner; × hides one, and **Panels** turns them on or off or resets the layout. They stay where you put them on the screen, whatever the video does.
+- **Panels:** drag a title to move its panel and use the bottom-right corner to resize it. **Panels** shows, hides, or resets the overlays. The **Opacity** slider beside **Elevation & Power** adjusts all panel backgrounds and remembers your setting.
+- **Elevation & Power:** the left axis is elevation in feet and the right axis is power in watts. The reference power curve is purple and your measured power is white. Drag either elevation dot (**100** or **1,000 ft**) or the **100 W** dot vertically to zoom its axis. An arrow shows when a marked value is outside the visible range. Double-click a dot or focus it and press **Home** to restore automatic scaling.
+- **Distance zoom:** hover over the profile and scroll up on the trackpad or mouse wheel to zoom around the pointer. Scroll down to widen the view. The five ticks show distance in kilometres and elapsed time since the reference ride started, including stops. Dragging the profile still seeks within the visible range.
+- **Power avg:** choose a rolling average from 1 to 60 seconds beneath the profile. It applies to the power curves and both comparison plots. All three plots share the same watt range. Automatic scaling leaves isolated spikes outside the visible range, and zooming out lets you inspect them.
+- **Heart rate vs power:** purple dots follow the ghost and white dots follow you. Each dot pairs heart rate with the selected power average, and older dots fade. Your dots appear when both sensor readings are available. Open **Panels** to enable the plot on a phone.
+- **Power & Heart Rate:** enable this time plot in **Panels**. The ghost uses light purple for watts and darker purple for heart rate. Your lines use light grey for watts and darker grey for heart rate.
 - After 4 s of riding, the top bar and the panel handles hide; move the mouse to bring them back. ☰ → **Full screen** fills the whole display.
 
 **Junctions.** Where another clip runs along the same road as the one you're riding, the app looks ahead for where the two routes split. About 350 m before the split, it offers the choice: **1** stays on your clip, **2**, **3**… take the other clip (keys or click). Taking it switches to the other video at the same spot on the road, so the picture doesn't jump. At the end of a clip, if another clip carries on along the same road, the app continues on it automatically. So record the turns you want as separate rides (videos) that share the road before the junction.
@@ -116,6 +121,20 @@ node Display/tests/check_ridevideo.mjs RideVideo_….mp4   # a file from make_ri
 
 **Cadence** (phone: **Cad**) connects a Bluetooth cadence sensor (Cycling Speed and Cadence, e.g. CYCPLUS). Its cadence is shown on the phone, saved in the ride and the .fit, and on the tablet it takes the place of the trainer's cadence. Dual ANT+/Bluetooth sensors work with the watch and the phone at the same time: pair the watch over **ANT+**, the phone uses Bluetooth.
 
+## Pulse oximeter (SpO2)
+
+**SpO2** (phone: **O2**) connects a Bluetooth fingertip pulse oximeter of the PC-60F family (made by Shenzhen Creative and sold as Contec, Wellue, Vibeat S6W and others; it shows up as e.g. `S5W-VU 5094`). It uses the Nordic UART service; the app reads SpO2, pulse rate and perfusion index (about once a second) and the pleth waveform. Put your finger in first: the oximeter switches its Bluetooth off a few seconds after the finger comes out, and the app reconnects when it comes back on.
+
+The SpO2 tile (tablet) or the SpO2 number in the bottom line (phone) opens the **oximeter screen**: the device's own display, large (SpO2 in yellow, pulse in cyan, pulse bar, heartbeat, waveform). **Raw data** there shows the last packets in hex, to compare with the device. SpO2 and the oximeter's pulse are saved in the CSV (`spo2`, `ox_pulse`; not in the .fit, which has no SpO2 field Garmin Connect shows). Demo data fakes an oximeter too. Readings while pedaling hard or gripping the bars are often too low; for a real number, hold still for 30–60 s.
+
+## Raw recording (full resolution, moving or not)
+
+**● Record raw data** (☰ menu or the oximeter screen) records every sensor value the moment it arrives, independent of Start and of moving: the oximeter's pleth waveform (about 50 samples/s, 0–127, with beat markers), every SpO2/pulse/PI reading, every heart beat from the strap with its RR interval, trainer power/cadence/speed, cadence-sensor packets and GPS fixes. A red **● REC** shows while it runs. It is kept on the device (saved every 10 s, carries on after a reload); **Save raw CSV** downloads it, one row per moment (`t_s, clock, pleth, beat, spo2, ox_pulse, pi, hr, rr_s, power, cadence, speed_kmh, lat, lon, gps_acc_m, alt_m`; empty = no value at that moment). A new raw recording replaces the previous one. The normal ride recording stays one row per *moving* second.
+
+## Dark screen
+
+**☾** (phone, next to Reset gap) or ☰ → **Dark screen** turns the page black while it stays awake, so GPS, Bluetooth and recording carry on (a page in a browser stops getting GPS, and is soon paused, when the phone's screen is really turned off). On an OLED phone such as the Pixel 3a black pixels are off, so it uses little battery. Double-tap to light it up again; remote buttons keep working.
+
 ## GoPro MAX .360 straight into a ride video
 
 `Make Ride Video.command` now converts the GoPro MAX's own `.360` files itself (no GoPro Player export needed): put the watch `.fit` and all `.360` chapters of the ride in one folder and run it. Each chapter's two lens tracks become one 360° (equirectangular) video (ffmpeg; on a Mac with the hardware HEVC encoder, about as long as the ride), the chapters are joined, and the camera's gravity sensor is stored with the ride, so the video screen keeps the horizon level by itself (the Level sliders still fine-tune). Full-length GoPro Player exports in the folder are still used when present.
@@ -132,11 +151,11 @@ node Display/tests/check_ridevideo.mjs RideVideo_….mp4   # a file from make_ri
 
 ## Fast forward
 
-The slider under the elevation profile (trainer and video screens) moves the ghost along the route; the team rides move with it, on the same clock, with their stops smoothed out. With **me too** ticked you go to the same spot (gap 0), so you can skip a part of the ride together; untick it to move only the ghost and the team. The distance shown is then where you are on the route, with the distance actually ridden beside it.
+On the video screen, drag or tap the **Elevation & Power** profile to jump to that part of the ride. You can also focus the profile and use the arrow keys or Home and End. With **me too** checked, the video, your rider, and the ghost move together. Clear the box to move only the ghost and team during your ride. Beside the **Elevation & Power** heading, **−15 s** and **+15 s** move the video and both riders together. The trainer screen uses the slider under its elevation profile.
 
 ## Play the original ride
 
-**▶** next to the fast-forward slider (trainer and video screens) plays the original ride by itself at normal speed, from where the ghost is: video, map position, elevation dot, numbers (the original's power, heart rate, speed) and the team. Stops are left out (moving time). No trainer control, and nothing is saved. **⏸** (or Pause) stops it; the slider jumps it; **Start** then begins your own ride from that spot.
+**▶** between the skip buttons in **Elevation & Power**, or beside the trainer screen slider, plays the original ride from the ghost's position. The video, map, elevation marker, and original rider's numbers follow the replay. Playback uses moving time and leaves the trainer idle. **⏸** pauses. **Start** begins your own ride from that spot.
 
 ## Ride library (Mac) and phone-size rides
 
