@@ -686,33 +686,33 @@ const ALPHA_COL = a => a >= 0.75 ? C.green : a >= 0.5 ? C.yellow : C.red;
 
 // alpha1 over time, dashed lines at 0.75 (aerobic threshold, VT1) and 0.5 (VT2).
 // Points from windows with too many artifacts are drawn hollow.
-export function drawAlphaTrace(canvas, S, { window = 600 } = {}) {
+export function drawAlphaTrace(canvas, S, { window = 600, compact = false } = {}) {
   const ctx = fit(canvas);
   const a = S.alpha1 || [], n = a.length;
-  if (!a.some(v => v != null)) return message(ctx, 'DFA α1 appears after ~2 min of R-R data');
+  if (!a.some(v => v != null)) return compact ? ctx.clearRect(0, 0, ctx.w, ctx.h) : message(ctx, 'DFA α1 appears after ~2 min of R-R data');
   const i0 = window ? Math.max(0, n - window) : 0, span = Math.max(60, (window || n) - 1);
-  const box = { L: 34, R: ctx.w - 8, T: 10, B: ctx.h - 22 };
+  const box = compact ? { L: 32, R: ctx.w - 6, T: 5, B: ctx.h - 5 } : { L: 34, R: ctx.w - 8, T: 10, B: ctx.h - 22 };
   if (box.R <= box.L || box.B <= box.T) return;
   const lo = 0, hi = 1.5;
   const X = i => box.L + (box.R - box.L) * (i - i0) / span, Y = v => box.B - (box.B - box.T) * (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo);
   ctx.font = '12px system-ui'; ctx.lineWidth = 1;
-  for (const v of [0, 0.5, 1, 1.5]) {
+  for (const v of compact ? [] : [0, 0.5, 1, 1.5]) {
     ctx.strokeStyle = C.grid; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke();
     ctx.fillStyle = C.muted; ctx.textAlign = 'right'; ctx.fillText(v.toFixed(1), box.L - 5, Y(v) + 4);
   }
   for (const [v, col] of [[0.75, C.green], [0.5, C.red]]) {
     ctx.strokeStyle = col; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke();
-    ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.fillText(v.toFixed(2), box.L + 3, Y(v) - 3);
+    ctx.fillStyle = col; ctx.textAlign = compact ? 'right' : 'left'; ctx.fillText(v.toFixed(2), compact ? box.L - 3 : box.L + 3, compact ? Y(v) + 4 : Y(v) - 3);
   }
   ctx.setLineDash([]);
   ctx.fillStyle = C.muted; ctx.textAlign = 'center';
-  ctx.fillText(window ? `last ${Math.round(window / 60)} min` : 'whole ride', (box.L + box.R) / 2, ctx.h - 5);
+  if (!compact) ctx.fillText(window ? `last ${Math.round(window / 60)} min` : 'whole ride', (box.L + box.R) / 2, ctx.h - 5);
   let prev = null;
   for (let i = i0; i < n; i++) {
     const v = a[i];
     if (v == null) { prev = null; continue; }
     const ok = S.alpha1Ok?.[i] !== false;
-    ctx.strokeStyle = ok ? ALPHA_COL(v) : C.muted; ctx.lineWidth = 2.5; ctx.globalAlpha = ok ? 1 : 0.5;
+    ctx.strokeStyle = ok ? ALPHA_COL(v) : C.muted; ctx.lineWidth = compact ? 3 : 2.5; ctx.globalAlpha = ok ? 1 : 0.5;
     if (prev != null) { ctx.beginPath(); ctx.moveTo(X(i - 1), Y(prev)); ctx.lineTo(X(i), Y(v)); ctx.stroke(); }
     ctx.globalAlpha = 1; prev = v;
   }
