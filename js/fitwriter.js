@@ -50,6 +50,18 @@ class Writer {
     }
     this.push(b);
   }
+  // HRV message (global 78): field 0 "time" = up to 5 R-R intervals, uint16, scale 1000 (seconds);
+  // unused slots 0xFFFF. Runalyze, intervals.icu and others compute DFA alpha1 from these.
+  hrv(rrs) {
+    if (!this.defs[6]) {
+      this.push(Uint8Array.from([0x40 | 6, 0, 0, 78, 0, 1, 0, 10, 0x84]));
+      this.defs[6] = [[0, 'hrv']];
+    }
+    const b = new Uint8Array(11), dv = new DataView(b.buffer);
+    b[0] = 6;
+    for (let i = 0; i < 5; i++) dv.setUint16(1 + 2 * i, i < rrs.length ? Math.max(1, Math.min(0xFFFE, Math.round(rrs[i] * 1000))) : 0xFFFF, true);
+    this.push(b);
+  }
   bytes() {
     const header = new Uint8Array(14), hv = new DataView(header.buffer);
     header[0] = 14; header[1] = 0x20; hv.setUint16(2, 2132, true); hv.setUint32(4, this.size, true);
@@ -102,6 +114,7 @@ export function buildFit(S, { indoor = true } = {}) {
       3: S.hr[i] > 0 ? S.hr[i] : null, 4: S.cad[i], 5: S.dist[i] * 100, 6: S.speed[i] * 1000,
       7: S.power[i],
     });
+    for (let k = 0; k < (S.rr?.[i]?.length || 0); k += 5) w.hrv(S.rr[i].slice(k, k + 5));   // R-R intervals of this second
     last = ts;
   }
   w.data(1, { 253: last, 0: 0, 1: 4 });

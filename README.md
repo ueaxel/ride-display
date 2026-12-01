@@ -20,6 +20,10 @@ The watch is not involved and the iPhone doesn't need to be connected. The watch
 
 Why it works this way: [ADR 0001](documentation/adr/0001-ant-live-reader.md). Test: `node tests/check_ant.mjs`.
 
+## DFA α1 (Polar H10)
+
+Tap **HR strap** and pick a Polar H10 (an H9 or HRM strap works too, with R-R only). The trainer screen then shows a **DFA α1** tile, a panel with α1 over time and against watts, and an **▣ ECG** strip (H10 only). α1 = 0.75 is roughly the first threshold, 0.5 roughly the second. It is computed from the strap's beat-to-beat intervals over the last 2 minutes and refreshed every 5 s. Saved CSVs get `dfa_alpha1`, the raw recording gets `ecg_uv`, and saved `.fit` files carry the R-R intervals (HRV messages) for Runalyze or intervals.icu. Try it first with ☰ → Demo data. Explanation and papers: the app guide page *DFA α1 and the Polar H10* (`ride-display/DFA_alpha1_Polar_H10_*.md`); why: [ADR 0003](documentation/adr/0003-polar-h10-dfa-alpha1.md). Test: `node tests/check_dfa.mjs`.
+
 ## Ride Video Maker (make your own ride videos)
 
 The [`ride-video-maker`](ride-video-maker/) folder has the tool that turns a ride's .fit file and the GoPro files recorded during it into one video for the video screen: GPS time sync, GoPro MAX .360 → 360° conversion with horizon levelling, chapters joined. It runs on your own computer (Mac: double-click; anywhere: Python 3 + ffmpeg). See its [README](ride-video-maker/README.md).
@@ -108,6 +112,7 @@ On the Pixel, at home on Wi-Fi: open the address in Chrome, then ⋮ → **Add t
 ```
 python3 Display/tests/check_reference.py   # JS profile/power vs the Python tools
 node Display/tests/check_parsers.mjs        # Bluetooth packets, step fits
+node Display/tests/check_dfa.mjs            # DFA alpha1, ECG frames, R-peaks, FIT HRV messages
 python3 Display/tests/make_video_fixtures.py /tmp/vfix && node Display/tests/check_clips.mjs /tmp/vfix   # video pairing, timing, junctions
 node Display/tests/check_ridevideo.mjs RideVideo_….mp4   # a file from make_ride_video.py: embedded ride, pieces, gaps
 ```

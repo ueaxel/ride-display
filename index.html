@@ -53,6 +53,12 @@
   .board { flex:1; display:grid; gap:10px; min-height:0;
     grid-template-columns: 1.15fr 1fr 1fr; grid-template-rows: 1fr 1fr;
     grid-template-areas: "map scatter scatter" "map trace steps"; }
+  .board.alpha { grid-template-areas: "map scatter alpha" "map trace steps"; }
+  .board:not(.alpha) #pAlpha { display:none; }
+  #pAlpha { grid-area:alpha; }
+  .alphaRow { display:flex; gap:8px; flex:1; min-height:0; } .alphaRow > div { min-width:0; position:relative; }
+  .alphaRow > div:first-child { flex:2; } .alphaRow > div:last-child { flex:1; }
+  .tile .v.a-green { color:var(--good, #4AE858); } .tile .v.a-amber { color:#FFD866; } .tile .v.a-red { color:#E8524A; } .tile .v.a-weak { opacity:.55; }
   #pMap { grid-area:map; } #pScatter { grid-area:scatter; } #pTrace { grid-area:trace; } #pSteps { grid-area:steps; }
   #elev { height:90px; flex:none; margin-top:8px; }
   .ffrow { display:flex; align-items:center; gap:8px; flex:none; font-size:12px; color:var(--muted); }
@@ -66,6 +72,7 @@
     .tiles { grid-auto-flow:row; grid-template-columns: repeat(4, 1fr); }
     .board { grid-template-columns: 1fr 1fr; grid-template-rows: 1.2fr 1fr 1fr;
       grid-template-areas: "map scatter" "trace trace" "steps steps"; }
+    .board.alpha { grid-template-rows: 1.2fr 1fr 1fr 1fr; grid-template-areas: "map scatter" "trace trace" "alpha alpha" "steps steps"; }
   }
 
   /* ---------- phone: handlebar ghost screen ---------- */
@@ -280,6 +287,8 @@
   /* pulse oximeter: the device's own two-colour screen, large */
   button.oxview { padding:0 6px; font-size:11px; border-radius:6px; margin-left:4px; text-transform:none; letter-spacing:0; }
   .oxlink { cursor:pointer; }
+  #dlgEcg { max-width:900px; background:#000; }
+  #ecgScreen { width:100%; height:min(46vh, 320px); background:#000; border-radius:10px; }
   #dlgOx { max-width:760px; background:#000; }
   #oxScreen { width:100%; height:min(56vh, 400px); background:#000; border-radius:10px; }
   #oxHex { font-family: ui-monospace, Menlo, monospace; font-size:12px; color:var(--muted); white-space:pre; overflow-x:auto; margin:8px 0 0; min-height:4.5em; }
@@ -320,6 +329,7 @@
       <div id="fixedRow" style="display:none;gap:6px;align-items:center;margin-top:4px"><button id="wDown">−10</button><b id="fixedW" style="min-width:60px;text-align:center">150 W</b><button id="wUp">+10</button></div></div>
     <div class="tile"><div class="label">Heart rate</div><div class="v" id="tHr">–</div><div class="sub" id="tHrRef"></div></div>
     <div class="tile"><div class="label">Cadence</div><div class="v" id="tCad">–</div><div class="sub">rpm</div></div>
+    <div class="tile" id="tAlphaTile" style="display:none"><div class="label">DFA α1 <button id="tEcgView" class="oxview" title="Show the live ECG strip (Polar H10)">▣ ECG</button></div><div class="v" id="tAlpha">–</div><div class="sub" id="tAlphaSub">needs R-R from a strap</div></div>
     <div class="tile" id="tOxTile" style="display:none"><div class="label">SpO2 <button id="tOxView" class="oxview" title="Show the oximeter's own screen">▣ view</button></div><div class="v" id="tSpo2">–</div><div class="sub" id="tSpo2Sub">%</div></div>
     <div class="tile"><div class="label">Speed</div><div class="v" id="tSpeed">–</div><div class="sub" id="tSpeedRef">km/h on the route</div></div>
     <div class="tile"><div class="label">Moving time</div><div class="v" id="tTime">0:00</div><div class="sub" id="tState">press Start</div></div>
@@ -332,6 +342,8 @@
       <div class="ffrow"><button class="ffplay" title="Play the original ride">▶</button><input type="range" class="ff" id="ffT" min="0" max="1000" step="1" value="0" title="Move the ghost (and the team) along the route"><label class="ffme"><input type="checkbox" class="ffMe" checked> me too</label><span class="ffl" id="ffTl"></span></div></section>
     <section class="panel" id="pScatter"><h3>Heart rate vs power <span class="right"><button id="btnAvg">10 s</button></span></h3>
       <div class="grow"><canvas id="scatter"></canvas></div></section>
+    <section class="panel" id="pAlpha"><h3>DFA α1 <span class="ref" style="text-transform:none">· 0.75 ≈ aerobic threshold, 0.5 ≈ anaerobic</span></h3>
+      <div class="alphaRow"><div><canvas id="alphaTrace"></canvas></div><div><canvas id="alphaPow"></canvas></div></div></section>
     <section class="panel" id="pTrace"><h3><span style="color:var(--teal)">Power</span> &amp; <span style="color:var(--hr)">heart rate</span> <span class="ref" style="text-transform:none">· ghost dashed</span>
       <span class="right"><button id="btnWin">10 min</button></span></h3>
       <div class="grow"><canvas id="trace"></canvas></div></section>
@@ -386,6 +398,7 @@
       <div><div class="label">Cadence</div><div class="v" id="vCad">–</div><div class="s" id="vCadS"></div></div>
       <div><div class="label">Heart rate</div><div class="v" id="vHr">–</div><div class="s" id="vHrS"></div></div>
       <div><div class="label">Work vs ghost</div><div class="v" id="vWork">–</div><div class="s" id="vWorkS"></div></div>
+      <div><div class="label">DFA α1</div><div class="v" id="vAlpha">–</div><div class="s" id="vAlphaS"></div></div>
       <div><div class="label">Speed</div><div class="v" id="vSpeed">–</div><div class="s">km/h</div></div>
       <div><div class="label">Time</div><div class="v" id="vTime">0:00</div><div class="s"></div></div>
       <div><div class="label">Distance</div><div class="v" id="vDist">0.00</div><div class="s">km</div></div>
@@ -557,6 +570,12 @@
   <p id="oxNote">Put your finger in the oximeter and tap <b>SpO2</b> at the top to connect. Keep your hand still and warm: on the bike, readings while pedaling hard or gripping the bars are often too low.</p>
   <p id="oxRaw" class="muted"></p>
   <div class="row"><button id="oxRec">● Record raw data</button><button id="oxRawSave">Save raw CSV</button><button id="oxHexBtn">Packets</button><button id="oxClose" class="primary">Close</button></div>
+</dialog>
+
+<dialog id="dlgEcg">
+  <canvas id="ecgScreen"></canvas>
+  <p id="ecgNote" class="muted"></p>
+  <div class="row"><button id="ecgClose" class="primary">Close</button></div>
 </dialog>
 
 <dialog id="dlgMenu">

@@ -16,6 +16,7 @@ import { ironStops, findTurnBacks, cutTurnBack, workProfile } from './refedit.js
 import { OutdoorPower } from './power.js';
 import { layOnRoute, memberAt, TEAM_COLORS } from './team.js';
 import { RawLog } from './rawlog.js';
+import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -25,7 +26,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '56 · 261127_2050 (indoor .fit follows the route: virtual ride)';
+export const APP_VERSION = '57 · 261201_0830 (Polar H10: ECG + live DFA alpha1)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -46,7 +47,9 @@ let ref = null;
 let streets = null;                              // OSM streets along the reference route
 let streetsNote = '';
 const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr: 0, watts: null, tWatts: 0, fix: null, tFix: 0, cadSensor: null, tCad: 0,
-  spo2: null, oxPr: null, oxPi: null, tOx: 0, oxWave: [], oxBeat: 0, oxHex: [] };
+  spo2: null, oxPr: null, oxPi: null, tOx: 0, oxWave: [], oxBeat: 0, oxHex: [],
+  alpha1: null, alpha1Art: 0, alpha1Ok: false, tRr: 0, rrPending: [], ecg: [], ecgFs: 130, tEcg: 0, ecgEnd: 0 };
+const dfa = new RollingDfa();                   // DFA alpha1 on the strap's R-R intervals (120 s window, every 5 s)
 const links = {};
 const raw = new RawLog();                        // raw recording: every sensor value as it arrives
 let S, running, clock, indoor, matcher, offset, finished, steps, demo = null, demoGps = null;
@@ -59,9 +62,10 @@ let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = nul
 function newRide() {
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
   S = { power: [], hr: [], cad: [], speed: [], dist: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
-    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [],
+    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [],
     routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
+  dfa.reset(); live.alpha1 = null; live.rrPending = [];
   outPower = new OutdoorPower(rider);
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
@@ -141,6 +145,7 @@ function tick() {
   if (demo) {
     const s = demo.next();
     Object.assign(live, { power: s.power, cadence: s.cadence, hr: s.hr, tPower: now, tHr: now });
+    if (!links.hr) { onHrData({ hr: s.hr, rr: s.rr, contact: true }); onEcgData({ tEnd: now, samples: s.ecg }); }   // fake strap: R-R + ECG
     if (!links.ox) {                                  // fake oximeter too: reading + one second of pleth wave
       const pr = s.hr, wave = [];
       for (let i = 0; i < 50; i++) { const ph = ((now / 1000 + i / 50) * pr / 60) % 1; wave.push(Math.round(20 + 70 * Math.exp(-(((ph - 0.25) / 0.09) ** 2)) + 18 * Math.exp(-(((ph - 0.6) / 0.08) ** 2)))); }
@@ -215,8 +220,12 @@ function tick() {
   S.pEst.push(Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
   S.cad.push(indoorMode() || links.cad ? cadence : null); S.hr.push(hr); S.speed.push(speed); S.dist.push(odo); S.wall.push(now);
   const oxFresh = oxOn() && now - live.tOx < 5000;
-  for (const k of ['spo2', 'oxPr', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
+  for (const k of ['spo2', 'oxPr', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
   S.spo2.push(oxFresh ? live.spo2 : null); S.oxPr.push(oxFresh ? live.oxPr : null);
+  const aFresh = alphaFresh();
+  S.alpha1.push(aFresh ? Math.round(live.alpha1 * 1000) / 1000 : null); S.alpha1Ok.push(aFresh ? live.alpha1Ok : null);
+  S.rrArt.push(aFresh ? Math.round(live.alpha1Art * 1000) / 1000 : null);
+  S.rr.push(live.rrPending.length ? live.rrPending.splice(0).map(v => Math.round(v * 1000) / 1000) : null);
   S.lat.push(fix ? fix.lat : null); S.lon.push(fix ? fix.lon : null); S.alt.push(fix && fix.alt != null ? fix.alt : null);
   // Indoors on a reference route: the route's GPS point at your route distance, so the
   // saved .fit lies on the same road as the original ride (compare spot by spot).
@@ -397,6 +406,7 @@ function renderTrainer(t, you, ghost, gapM, gapS, hr) {
   $('tCad').textContent = fresh && live.cadence != null ? Math.round(live.cadence) : '–';
   const ox = oxNow();
   $('tOxTile').style.display = oxOn() ? '' : 'none';
+  renderAlpha();
   $('tSpo2').textContent = ox.spo2 ?? '–';
   $('tSpo2').className = 'v' + (ox.spo2 == null ? '' : ox.spo2 >= 94 ? '' : ox.spo2 >= 90 ? ' warn' : ' bad');
   $('tSpo2Sub').textContent = ox.spo2 == null ? (oxOn() ? 'finger in?' : '%') : `% · pulse ${ox.pr ?? '–'}` + (ox.pi ? ` · PI ${ox.pi.toFixed(1)}` : '');
@@ -740,12 +750,12 @@ class DemoGps {
 function saveCsv() {
   const n = S.dist.length;
   if (!n) { banner('Nothing recorded yet.'); return; }
-  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse';
+  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse,dfa_alpha1,rr_artifact_pct';
   const rows = [head];
   const f = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
   for (let i = 0; i < n; i++) {
     rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.dist[i], 1),
-      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i])].join(','));
+      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1)].join(','));
   }
   if (steps.steps.length) {
     rows.push('', 'step_at_s,direction,from_w,to_w,delay_s,tau_s,amplitude_bpm,r2,hrr60_bpm');
@@ -1021,12 +1031,63 @@ const onHrData = d => {
   if (d.contact === false) { live.hr = null; return; }      // strap off: no reading, not a stale one
   live.hr = d.hr; live.tHr = Date.now();
   raw.add({ hr: d.hr });
-  for (const rr of d.rr || []) raw.add({ rr_s: rr });
+  for (const rr of d.rr || []) {
+    raw.add({ rr_s: rr });
+    dfa.add(rr, live.tRr = (live.tRr || 0) + rr);          // beat clock: sum of the R-R intervals
+    live.rrPending.push(rr); if (live.rrPending.length > 30) live.rrPending.shift();
+  }
+  if (d.rr && d.rr.length) { live.alpha1 = dfa.value; live.alpha1Art = dfa.artifact; live.alpha1Ok = dfa.reliable; live.tAlpha = Date.now(); }
 };
+// Polar H10 ECG: kept for the ECG view, recorded in the raw log
+const onEcgData = f => {
+  const now = Date.now();
+  if (live.ecgEnd && f.tEnd > live.ecgEnd) {                                       // real sample rate from the strap's clock
+    const fs = f.samples.length * 1000 / (f.tEnd - live.ecgEnd);
+    if (fs > 100 && fs < 160) live.ecgFs += (fs - live.ecgFs) * 0.1;
+  }
+  live.ecgEnd = f.tEnd; live.tEcg = now;
+  raw.ecg(f.samples, live.ecgFs, now);
+  live.ecg.push(...f.samples);
+  if (live.ecg.length > 1300) live.ecg.splice(0, live.ecg.length - 1300);
+};
+const alphaFresh = () => live.alpha1 != null && Date.now() - (live.tAlpha || 0) < 8000;
+const alphaOn = () => !!(links.hr || demo);
 const onCadData = d => {
   if (d.crank) { live.cadSensor = d.cadence; live.tCad = Date.now(); raw.add({ cadence: d.cadence }); }
   else if (d.wheel && !live.cadWarned) { live.cadWarned = true; banner('The cadence sensor is in speed mode (on the wheel hub). For cadence: take the battery out, put it back, and mount it on the crank (CYCPLUS: see its manual for switching modes).'); }
 };
+// DFA alpha1 tile + panel
+function renderAlpha() {
+  const on = alphaOn(), a = alphaFresh() ? live.alpha1 : null;
+  $('tAlphaTile').style.display = on ? '' : 'none';
+  document.querySelector('.board').classList.toggle('alpha', on);
+  if (!on) return;
+  const v = $('tAlpha');
+  v.textContent = a == null ? '–' : a.toFixed(2);
+  v.className = 'v' + (a == null ? '' : a >= 0.75 ? ' a-green' : a >= 0.5 ? ' a-amber' : ' a-red') + (a != null && !live.alpha1Ok ? ' a-weak' : '');
+  const src = links.hr?.ecg || demo && !links.hr ? 'H10 ECG' : 'R-R only';
+  $('tAlphaSub').textContent = a == null ? (dfa.beats.length ? `collecting… ${Math.round(dfa.beats.length / 1.2)} s of R-R` : 'needs R-R from a strap')
+    : `${Math.round(live.alpha1Art * 100)} % artifacts · ${src}${live.alpha1Ok ? '' : ' · unreliable'}`;
+  D.drawAlphaTrace($('alphaTrace'), S, { window: traceWin });
+  D.drawAlphaPower($('alphaPow'), S);
+}
+// ECG strip dialog (Polar H10)
+let ecgRaf = null;
+function showEcg() {
+  $('dlgEcg').showModal();
+  const draw = () => {
+    if (!$('dlgEcg').open) { ecgRaf = null; return; }
+    const x = live.ecg, fs = live.ecgFs, fresh = Date.now() - live.tEcg < 3000;
+    $('ecgNote').textContent = fresh ? `Polar H10 ECG, ${fs.toFixed(1)} Hz measured. Yellow dots = R peaks, red = interval more than 20 % off its neighbours (counted as artifact).`
+      : 'No ECG. Only a Polar H10 streams ECG (an H9 or HRM strap sends R-R only). Wet the electrodes and wear the strap snugly.';
+    D.drawEcg($('ecgScreen'), x, ecgPeaks(x, fs), fs, 6);
+    ecgRaf = requestAnimationFrame(draw);
+  };
+  if (!ecgRaf) ecgRaf = requestAnimationFrame(draw);
+}
+$('tEcgView').onclick = showEcg;
+$('ecgClose').onclick = () => $('dlgEcg').close();
+
 // pulse oximeter: readings ~1/s, waveform several times a second
 const oxOn = () => !!(links.ox || demo);
 function oxNow() {
@@ -1099,7 +1160,8 @@ const onTrainerData = d => {
   raw.add({ power: d.power, cadence: d.cadence, speed_kmh: d.speed });
   if (d.hr && Date.now() - live.tHr > 5000) { live.hr = d.hr; live.tHr = Date.now(); }
 };
-$('btnHr').onclick = () => bt('hr', connectHeartRate, $('btnHr'), onHrData);
+const connectHr = (d, st, all) => connectHeartRate(d, st, all, onEcgData);   // a Polar H10 also streams ECG
+$('btnHr').onclick = () => bt('hr', connectHr, $('btnHr'), onHrData);
 $('btnTrainer').onclick = () => bt('trainer', connectTrainer, $('btnTrainer'), onTrainerData);
 $('btnGps').onclick = toggleGps;
 $('btnCad').onclick = () => bt('cad', connectCadence, $('btnCad'), onCadData);
@@ -1168,7 +1230,7 @@ $('ctlMode').onchange = e => setCtlMode(e.target.value);
 const bump = dw => () => { fixedW = Math.max(50, Math.min(600, fixedW + dw)); store.set('fixedW', fixedW); ctlSent = { v: null, at: 0 }; control(pos, 0); render(); };
 $('wDown').onclick = bump(-10); $('wUp').onclick = bump(10);
 $('mAllTrainer').onclick = () => { $('dlgMenu').close(); if (links.trainer) { links.trainer.close(); links.trainer = null; } bt('trainer', connectTrainer, $('btnTrainer'), onTrainerData, true); };
-$('mAllHr').onclick = () => { $('dlgMenu').close(); if (links.hr) { links.hr.close(); links.hr = null; } bt('hr', connectHeartRate, $('btnHr'), onHrData, true); };
+$('mAllHr').onclick = () => { $('dlgMenu').close(); if (links.hr) { links.hr.close(); links.hr = null; } bt('hr', connectHr, $('btnHr'), onHrData, true); };
 $('btnStart').onclick = $('gStart').onclick = toggleStart;
 $('btnResync').onclick = $('gResync').onclick = resync;
 $('btnBrake').onclick = toggleBrake;

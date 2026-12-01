@@ -679,3 +679,102 @@ export function drawTurnBack(canvas, P, tb) {
   const [ex, ey] = T(P.x[tb.i0], P.y[tb.i0]);
   dot(ctx, ex, ey, 5, '#FFFFFF');
 }
+
+// ------------------------------------------------------------ DFA alpha1
+
+const ALPHA_COL = a => a >= 0.75 ? C.green : a >= 0.5 ? C.yellow : C.red;
+
+// alpha1 over time, dashed lines at 0.75 (aerobic threshold, VT1) and 0.5 (VT2).
+// Points from windows with too many artifacts are drawn hollow.
+export function drawAlphaTrace(canvas, S, { window = 600 } = {}) {
+  const ctx = fit(canvas);
+  const a = S.alpha1 || [], n = a.length;
+  if (!a.some(v => v != null)) return message(ctx, 'DFA α1 appears after ~2 min of R-R data');
+  const i0 = window ? Math.max(0, n - window) : 0, span = Math.max(60, (window || n) - 1);
+  const box = { L: 34, R: ctx.w - 8, T: 10, B: ctx.h - 22 };
+  if (box.R <= box.L || box.B <= box.T) return;
+  const lo = 0, hi = 1.5;
+  const X = i => box.L + (box.R - box.L) * (i - i0) / span, Y = v => box.B - (box.B - box.T) * (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo);
+  ctx.font = '12px system-ui'; ctx.lineWidth = 1;
+  for (const v of [0, 0.5, 1, 1.5]) {
+    ctx.strokeStyle = C.grid; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.textAlign = 'right'; ctx.fillText(v.toFixed(1), box.L - 5, Y(v) + 4);
+  }
+  for (const [v, col] of [[0.75, C.green], [0.5, C.red]]) {
+    ctx.strokeStyle = col; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke();
+    ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.fillText(v.toFixed(2), box.L + 3, Y(v) - 3);
+  }
+  ctx.setLineDash([]);
+  ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+  ctx.fillText(window ? `last ${Math.round(window / 60)} min` : 'whole ride', (box.L + box.R) / 2, ctx.h - 5);
+  let prev = null;
+  for (let i = i0; i < n; i++) {
+    const v = a[i];
+    if (v == null) { prev = null; continue; }
+    const ok = S.alpha1Ok?.[i] !== false;
+    ctx.strokeStyle = ok ? ALPHA_COL(v) : C.muted; ctx.lineWidth = 2.5; ctx.globalAlpha = ok ? 1 : 0.5;
+    if (prev != null) { ctx.beginPath(); ctx.moveTo(X(i - 1), Y(prev)); ctx.lineTo(X(i), Y(v)); ctx.stroke(); }
+    ctx.globalAlpha = 1; prev = v;
+  }
+}
+
+// ramp-test view: alpha1 against power (20 W bins, median). Where the line crosses
+// 0.75 ~ first threshold, 0.5 ~ second threshold.
+export function drawAlphaPower(canvas, S) {
+  const ctx = fit(canvas);
+  const bins = new Map();
+  for (let i = 0; i < (S.alpha1 || []).length; i++) {
+    const a = S.alpha1[i], p = S.pEst?.[i];
+    if (a == null || S.alpha1Ok?.[i] === false || !(p > 0)) continue;
+    const k = Math.round(p / 20) * 20;
+    if (!bins.has(k)) bins.set(k, []);
+    bins.get(k).push(a);
+  }
+  const pts = [...bins].filter(([, v]) => v.length >= 5).map(([k, v]) => [k, v.sort((x, y) => x - y)[v.length >> 1]]).sort((x, y) => x[0] - y[0]);
+  if (pts.length < 2) return message(ctx, 'α1 vs power');
+  const box = { L: 30, R: ctx.w - 8, T: 10, B: ctx.h - 22 };
+  const p0 = pts[0][0] - 10, p1 = pts[pts.length - 1][0] + 10, hi = 1.5;
+  const X = p => box.L + (box.R - box.L) * (p - p0) / (p1 - p0), Y = v => box.B - (box.B - box.T) * Math.min(hi, Math.max(0, v)) / hi;
+  ctx.font = '11px system-ui';
+  for (const [v, col] of [[0.75, C.green], [0.5, C.red]]) {
+    ctx.strokeStyle = col; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke();
+    ctx.fillStyle = col; ctx.textAlign = 'right'; ctx.fillText(v.toFixed(2), box.L - 3, Y(v) + 4);
+  }
+  ctx.setLineDash([]); ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath();
+  pts.forEach(([p, a], i) => i ? ctx.lineTo(X(p), Y(a)) : ctx.moveTo(X(p), Y(a))); ctx.stroke();
+  for (const [p, a] of pts) dot(ctx, X(p), Y(a), 3, ALPHA_COL(a));
+  ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.fillText('α1 vs watts', (box.L + box.R) / 2, ctx.h - 5);
+  // where the curve first falls through each threshold
+  for (const [v, col] of [[0.75, C.green], [0.5, C.red]]) {
+    for (let i = 1; i < pts.length; i++) if (pts[i - 1][1] >= v && pts[i][1] < v) {
+      const w = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * (pts[i - 1][1] - v) / (pts[i - 1][1] - pts[i][1]);
+      ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.fillText(`${Math.round(w)} W`, X(w), Y(v) + 14); break;
+    }
+  }
+}
+
+// Scrolling ECG strip. x: µV samples (newest last), peaks from ecgPeaks(); beats
+// whose interval is off are marked red.
+export function drawEcg(canvas, x, peaks, fs = 130, seconds = 6) {
+  const ctx = fit(canvas);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.w, ctx.h);
+  const n = Math.min(x.length, Math.round(seconds * fs));
+  if (n < fs) return message(ctx, 'Waiting for ECG from the H10…');
+  const off = x.length - n, seg = x.slice(off);
+  let lo = Infinity, hi = -Infinity;
+  for (const v of seg) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const mid = (lo + hi) / 2, half = Math.max(400, (hi - lo) / 2) * 1.15;
+  const X = i => ctx.w * i / (seconds * fs), Y = v => ctx.h / 2 - (v - mid) / half * (ctx.h / 2 - 14);
+  ctx.strokeStyle = '#12301a'; ctx.lineWidth = 1;
+  for (let s = 0; s <= seconds; s++) { ctx.beginPath(); ctx.moveTo(X(s * fs), 0); ctx.lineTo(X(s * fs), ctx.h); ctx.stroke(); }
+  ctx.strokeStyle = '#4AE858'; ctx.lineWidth = 1.6; ctx.beginPath();
+  seg.forEach((v, i) => i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))); ctx.stroke();
+  ctx.font = '12px system-ui'; ctx.textAlign = 'center';
+  for (const p of peaks) {
+    const i = p.i - off;
+    if (i < 0 || i >= n) continue;
+    ctx.fillStyle = p.bad ? C.red : '#FFD866';
+    ctx.beginPath(); ctx.arc(X(i), Math.max(10, Y(x[p.i]) - 10), 4, 0, 7); ctx.fill();
+    if (p.bad) ctx.fillText('artifact', X(i), Math.max(24, Y(x[p.i]) - 18));
+  }
+}
