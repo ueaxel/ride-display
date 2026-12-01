@@ -287,6 +287,17 @@
   /* pulse oximeter: the device's own two-colour screen, large */
   button.oxview { padding:0 6px; font-size:11px; border-radius:6px; margin-left:4px; text-transform:none; letter-spacing:0; }
   .oxlink { cursor:pointer; }
+  /* dialogs scroll on small screens; the button row stays in view at the bottom */
+  dialog { max-height:92dvh; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+  dialog > .row:last-child { position:sticky; bottom:-1px; background:inherit; padding:8px 0 4px; margin-top:8px; }
+  dialog > .row:last-child button { min-height:44px; min-width:88px; }
+  /* handlebar screen: scroll when the phone is too short, instead of squeezing the buttons off */
+  body[data-mode=ghost] #ghost { overflow-y:auto; overscroll-behavior:contain; }
+  body[data-mode=ghost] #gmapWrap { min-height:170px; }
+  body[data-mode=ghost] .gfoot { flex:none; }
+  #gAlpha { padding:3px 10px; border:1px solid var(--line); border-radius:999px; font-weight:700; font-size:16px; background:var(--panel); }
+  #gAlpha:empty { display:none; }
+  @media (max-height:520px) { #ecgScreen { height:34dvh; } }
   #dlgEcg { max-width:900px; background:#000; }
   #ecgScreen { width:100%; height:min(46vh, 320px); background:#000; border-radius:10px; }
   #dlgOx { max-width:760px; background:#000; }

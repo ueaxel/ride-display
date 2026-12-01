@@ -26,7 +26,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '57 · 261201_1117 (Polar H10: ECG + live DFA alpha1)';
+export const APP_VERSION = '57 · 261201_1120 (Polar H10: ECG + live DFA alpha1)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
