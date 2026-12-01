@@ -63,13 +63,52 @@ export function parseHeartRate(dv) {
   return { hr, rr, contact };
 }
 
-export async function connectHeartRate(onData, onStatus, showAll = false) {
+// Polar measurement data (PMD) service: the H10 streams its raw ECG here.
+export const PMD_SERVICE = 'fb005c80-02e7-f387-1cad-8acd2d8df0c8';
+export const PMD_CONTROL = 'fb005c81-02e7-f387-1cad-8acd2d8df0c8';
+export const PMD_DATA = 'fb005c82-02e7-f387-1cad-8acd2d8df0c8';
+// start ECG: measurement 0, setting 0 (sample rate) = 130 Hz, setting 1 (resolution) = 14 bit
+export const PMD_START_ECG = [0x02, 0x00, 0x00, 0x01, 0x82, 0x00, 0x01, 0x01, 0x0E, 0x00];
+const PMD_EPOCH_MS = Date.UTC(2000, 0, 1);
+
+// One PMD data frame. ECG (type 0): byte 0 type, bytes 1-8 timestamp of the
+// LAST sample (uint64 LE, ns since 2000-01-01), byte 9 frame type 0, then
+// 3-byte signed little-endian samples in microvolts. Returns null for other types.
+export function parseEcgFrame(dv) {
+  if (dv.byteLength < 13 || dv.getUint8(0) !== 0 || dv.getUint8(9) !== 0) return null;
+  const tsNs = dv.getBigUint64(1, true);
+  const samples = [];
+  for (let p = 10; p + 2 < dv.byteLength; p += 3) {
+    let v = dv.getUint8(p) | (dv.getUint8(p + 1) << 8) | (dv.getUint8(p + 2) << 16);
+    if (v & 0x800000) v -= 0x1000000;
+    samples.push(v);
+  }
+  return { tEnd: PMD_EPOCH_MS + Number(tsNs / 1000n) / 1000, samples };   // tEnd: ms since 1970 (strap clock)
+}
+
+// A normal strap keeps working as before. A Polar H10 additionally streams ECG
+// (onEcg({tEnd, samples, rate})). The H9 has no PMD streaming: R-R only.
+export async function connectHeartRate(onData, onStatus, showAll = false, onEcg = null) {
   const link = new BleLink('HR strap', onStatus);
-  await link.open(showAll ? { acceptAllDevices: true, optionalServices: ['heart_rate'] }
-    : { filters: [{ services: ['heart_rate'] }, { namePrefix: 'HRM' }], optionalServices: ['heart_rate'] }, async server => {
+  await link.open(showAll ? { acceptAllDevices: true, optionalServices: ['heart_rate', PMD_SERVICE] }
+    : { filters: [{ services: ['heart_rate'] }, { namePrefix: 'HRM' }, { namePrefix: 'Polar' }], optionalServices: ['heart_rate', PMD_SERVICE] }, async server => {
     const ch = await (await server.getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
     ch.addEventListener('characteristicvaluechanged', e => onData(parseHeartRate(e.target.value)));
     await ch.startNotifications();
+    link.ecg = false; link.protocol = 'Heart Rate service';
+    if (!onEcg) return;
+    try {
+      const svc = await server.getPrimaryService(PMD_SERVICE);
+      const cp = await svc.getCharacteristic(PMD_CONTROL), data = await svc.getCharacteristic(PMD_DATA);
+      await cp.startNotifications();                  // indications first, then data
+      data.addEventListener('characteristicvaluechanged', e => {
+        const f = parseEcgFrame(e.target.value);
+        if (f) onEcg(f);
+      });
+      await data.startNotifications();
+      await cp.writeValueWithResponse(new Uint8Array(PMD_START_ECG));
+      link.ecg = true; link.protocol = 'Polar PMD ECG';
+    } catch (e) { /* no PMD service (H9, HRM straps): R-R only */ }
   });
   return link;
 }
@@ -353,7 +392,7 @@ export function keepScreenOn() {
 // with a delay and a first-order lag plus slow drift, so every panel has
 // something to show. next() gives one second of data.
 export class DemoRider {
-  constructor() { this.t = 0; this.hr = 95; this.hist = []; }
+  constructor() { this.t = 0; this.hr = 95; this.hist = []; this.x = 0; this.carry = 0; this.rrNext = 0.65; this.cum = 0; this.beatT = []; }
   next() {
     const plan = [[0, 120], [180, 200], [360, 150], [480, 260], [600, 140], [780, 230], [960, 120]];
     const t = ++this.t, cyc = t % 1140;
@@ -364,7 +403,28 @@ export class DemoRider {
     const h = this.hist, lagged = h.length > 6 ? h[h.length - 7] : power;     // ~6 s delay
     const steady = 62 + 0.42 * lagged + 0.004 * t;                          // slow drift
     this.hr += (steady - this.hr) / (steady > this.hr ? 25 : 40);
+    // R-R intervals of this second: an AR(1) wobble whose correlation grows with
+    // easy riding, so DFA alpha1 falls from ~1.2 (easy) to ~0.4 (hard) as power rises.
+    const aim = Math.max(0.35, Math.min(1.3, 1.3 - (power - 100) / 140));
+    const phi = Math.max(-0.6, Math.min(0.95, (aim - 0.6) * 2.2));
+    const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+    const rr = [];
+    this.carry += 1;
+    while (this.carry >= this.rrNext) {
+      this.carry -= this.rrNext; rr.push(this.rrNext); this.cum += this.rrNext; this.beatT.push(this.cum);
+      this.x = phi * this.x + gauss() * Math.sqrt(1 - phi * phi);
+      this.rrNext = Math.max(0.3, 60 / this.hr + 0.03 * this.x * (1.3 - 0.6 * Math.min(1, power / 260)));
+    }
+    // one second of fake ECG (130 samples, µV): QRS spike + T wave on every beat, a little noise
+    if (this.beatT.length > 6) this.beatT.shift();
+    const ecg = [];
+    for (let i = 0; i < 130; i++) {
+      const u = t - 1 + (i + 1) / 130;
+      let v = (Math.random() - 0.5) * 40;
+      for (const b of this.beatT) v += 1100 * Math.exp(-(((u - b) / 0.012) ** 2)) - 160 * Math.exp(-(((u - b + 0.03) / 0.012) ** 2)) + 260 * Math.exp(-(((u - b - 0.28) / 0.05) ** 2));
+      ecg.push(Math.round(v));
+    }
     return { power, cadence: Math.round(86 + 4 * Math.sin(t / 17)),
-      hr: Math.round(this.hr + (Math.random() - 0.5) * 1.5) };
+      hr: Math.round(this.hr + (Math.random() - 0.5) * 1.5), rr, ecg };
   }
 }

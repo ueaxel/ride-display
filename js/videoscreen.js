@@ -802,6 +802,7 @@ export function initVideoScreen(api) {
       else if (sensorFresh) { set('vCad', live.cadSensor); set('vCadS', 'sensor'); }
       else { set('vCad', '–'); set('vCadS', ''); }
       set('vHr', hr ?? '–');
+      { const fresh = live.alpha1 != null && Date.now() - (live.tAlpha || 0) < 8000; set('vAlpha', fresh ? live.alpha1.toFixed(2) : '–'); set('vAlphaS', fresh ? (live.alpha1Ok ? '0.75 = threshold' : 'unreliable') : ''); }
       const rh = api.last(S.refHr); set('vHrS', rh ? `ghost ${Math.round(rh)}` : '');
       // energy: what you've put in so far minus what the original rider had at this spot
       const w = api.workVsGhost(you);

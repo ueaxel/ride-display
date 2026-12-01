@@ -4,7 +4,7 @@
 // or without Start. Kept on the device (IndexedDB, saved every 10 s) so a
 // reload doesn't lose it; exported as one CSV, one row per value.
 
-const COLS = ['pleth', 'beat', 'spo2', 'ox_pulse', 'pi', 'hr', 'rr_s', 'power', 'cadence', 'speed_kmh', 'lat', 'lon', 'gps_acc_m', 'alt_m'];
+const COLS = ['pleth', 'beat', 'spo2', 'ox_pulse', 'pi', 'hr', 'rr_s', 'power', 'cadence', 'speed_kmh', 'lat', 'lon', 'gps_acc_m', 'alt_m', 'ecg_uv'];   // new columns only at the end: saved recordings index by position
 
 function db() {
   return new Promise((resolve, reject) => {
@@ -49,6 +49,15 @@ export class RawLog {
       const t = Math.max(0, Math.round(t0 - (n - 1 - i) * this.waveDt * 1000));
       this.rec.t.push(t); this.rec.col.push(0); this.rec.val.push(v);
       if (beat && i === n - 1) { this.rec.t.push(t); this.rec.col.push(1); this.rec.val.push(1); }
+    });
+  }
+
+  // Polar H10 ECG: a frame of µV samples at fs Hz, last sample = now (back-dated like wave())
+  ecg(samples, fs, at = Date.now()) {
+    if (!this.on || !samples.length) return;
+    const n = samples.length, t0 = at - this.rec.start, c = COLS.indexOf('ecg_uv');
+    samples.forEach((v, i) => {
+      this.rec.t.push(Math.max(0, Math.round(t0 - (n - 1 - i) * 1000 / fs))); this.rec.col.push(c); this.rec.val.push(v);
     });
   }
 
