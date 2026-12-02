@@ -54,7 +54,12 @@
   #chHead button.active { background:var(--teal); color:#062520; border-color:var(--teal); }
   details#chLanes { position:relative; } details#chLanes summary { cursor:pointer; list-style:none; padding:3px 10px; border:1px solid var(--line); border-radius:8px; background:#1C2530; color:var(--text); }
   #chLanesBox { position:absolute; bottom:30px; left:0; z-index:6; background:#121821; border:1px solid var(--line); border-radius:10px; padding:6px 10px; display:flex; flex-direction:column; gap:3px; white-space:nowrap; color:var(--text); }
-  #stretch { display:none; top:62px; right:10px; width:min(470px, 60vw); padding:8px 10px; z-index:3; }
+  #rcol { position:absolute; top:62px; right:10px; width:min(470px, 60vw); display:flex; flex-direction:column; gap:8px; z-index:3; max-height:calc(100dvh - 90px - var(--chh, min(46vh, 400px))); overflow-y:auto; }
+  #rcol .float { position:static; }
+  #stretch, #beat { display:none; padding:8px 10px; }
+  #beHead { font-size:13px; color:var(--muted); margin-bottom:6px; } #beTable { border-collapse:collapse; font-size:12px; width:100%; } #beTable th { text-align:right; font-weight:500; color:var(--muted); padding:2px 5px; } #beTable td { text-align:right; padding:2px 5px; font-family:ui-monospace, Menlo, monospace; }
+  #beTable th:first-child, #beTable td:first-child { text-align:left; white-space:nowrap; } #beTable i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:6px; }
+  #bePlots { display:flex; gap:8px; margin-top:6px; } #bePlots canvas { flex:1; min-width:0; height:150px; display:block; }
   #stHead { font-size:13px; color:var(--muted); display:flex; gap:8px; align-items:center; margin-bottom:6px; } #stHead span { flex:1; }
   #stretch button { padding:3px 10px; border-radius:8px; font-size:13px; }
   #stTable { border-collapse:collapse; font-size:12px; width:100%; } #stTable th { text-align:right; font-weight:500; color:var(--muted); padding:2px 5px; } #stTable td { text-align:right; padding:2px 5px; font-family:ui-monospace, Menlo, monospace; }
@@ -70,7 +75,8 @@
 <canvas id="map"></canvas>
 <div id="list" class="float"><div id="listHead">Rides in this map window</div><div id="rows"></div></div>
 <div id="bar" class="float"><span id="status"></span><button id="btnFolder" class="primary">Choose Rides folder</button><button id="btnFit">Show all</button><details id="mapMenu"><summary>Map</summary><div id="mapBox"></div></details></div>
-<div id="stretch" class="float"><div id="stHead-row" style="display:flex;gap:8px;align-items:center"><span id="stHead" style="flex:1"></span><button id="stZoom">Zoom to stretch</button><button id="stClear">Clear</button></div><div style="overflow-x:auto"><table id="stTable"></table></div><canvas id="stScatter"></canvas></div>
+<div id="rcol"><div id="stretch" class="float"><div id="stHead-row" style="display:flex;gap:8px;align-items:center"><span id="stHead" style="flex:1"></span><button id="stZoom">Zoom to stretch</button><button id="stClear">Clear</button></div><div style="overflow-x:auto"><table id="stTable"></table></div><canvas id="stScatter"></canvas></div>
+<div id="beat" class="float"><div id="beHead"></div><div style="overflow-x:auto"><table id="beTable"></table></div><div id="bePlots"><canvas id="bePoin"></canvas><canvas id="beAlpha"></canvas></div></div></div>
 <div id="charts" class="float">
   <div id="chResize" title="Drag to change the plot height"></div>
   <div id="chHead"><span>Base <select id="chBase"></select></span><span>x <select id="chX"><option value="route">along the base route</option><option value="own">own distance</option></select></span><span>average <select id="chSm"><option value="0">none</option><option value="5">5 s</option><option value="15" selected>15 s</option><option value="30">30 s</option><option value="60">60 s</option></select></span><button id="chMark" title="Drag along a chart to mark a stretch (or hold Shift and drag, on a chart or along the base ride on the map)">Mark stretch</button><details id="chLanes"><summary>Lanes</summary><div id="chLanesBox"></div></details><button id="chReset">Reset zoom</button><span class="leg" id="chLeg"></span></div>

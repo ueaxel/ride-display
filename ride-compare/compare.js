@@ -2,6 +2,7 @@
 // inside the map window listed top left (yymmdd_hhmm); click a line or a row to select.
 import { loadSeries, makeRoute, prepareRide, sampleAt, snapToRoute, stretchStats, hrPowerPoints, LANES } from '../js/ridedata.js';
 import { drawLanes, visibleLanes } from '../js/ridecharts.js';
+import { poincare, alphaVsPower, crossing } from '../js/ridedata.js';
 import { stamp, projection, prepare, ridesInWindow, ridesAt, allBox, scan, findFits, fitsFromFileList, cachedRides, saveMisc, loadMisc } from '../js/ridelib.js';
 
 const $ = id => document.getElementById(id);
@@ -18,7 +19,7 @@ const clampMpp = m => Math.min(300, Math.max(0.5, m));
 let baseKey = null, xMode = 'route', avg = 15;
 let cursorM = null, zoom = null;                    // crosshair (m along the base) and visible [x0, x1]
 let stretch = null, markMode = false, baseRoute = null, mapMark = false;       // the marked stretch {a, b} (m along the x axis)
-const hiddenLanes = new Set(JSON.parse(localStorage.getItem('rc-hidden') || '[]'));
+const hiddenLanes = new Set(JSON.parse(localStorage.getItem('rc-hidden') || '["rr","rmssd"]'));     // beat interval and RMSSD lanes start hidden (Lanes menu)
 const yzoom = {};                                   // lane key -> [lo, hi] chosen by the user (else automatic)
 const loaded = new Map();                           // key -> samples of a ride (lanes are rebuilt when base/average change)
 const failed = new Map();                           // key -> message
@@ -456,7 +457,8 @@ $('chMark').onclick = () => { markMode = !markMode; $('chMark').classList.toggle
 // ------------------------------------------------------------ step 3: the marked stretch (table + heart rate against power)
 const mmss = t => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`;
 const num = (v, d = 0) => v == null || !Number.isFinite(v) ? '–' : v.toFixed(d);
-function renderStretch() {
+function renderStretch() { renderStretchPanel(); renderBeat(); }
+function renderStretchPanel() {
   const el = $('stretch'), rs = chartRides();
   if (!stretch || stretch.b - stretch.a < 30 || !rs.length) { el.style.display = 'none'; return; }
   const rows = rs.map(r => ({ r, st: stretchStats(r.data, stretch.a, stretch.b) }));
@@ -485,3 +487,54 @@ function drawScatter(rs) {
 $('stZoom').onclick = () => { if (stretch) { const pad = (stretch.b - stretch.a) * 0.05; zoom = [stretch.a - pad, stretch.b + pad]; drawChart(); } };
 $('stClear').onclick = () => { stretch = null; renderStretch(); drawChart(); draw(); };
 addEventListener('resize', () => drawChart());
+
+
+// ------------------------------------------------------------ step 5: beat to beat (Poincaré plot, alpha1 against power)
+// A small scatter/line plot. sets: [{ color, pts: [[x, y]], line }]; opts: { title, square (equal axes + diagonal), y: [lo, hi] fixed, hlines: [[y, color]] }
+function miniPlot(c, sets, opts = {}) {
+  const ctx = c.getContext('2d'), w = c.clientWidth, h = c.clientHeight, dp = devicePixelRatio || 1;
+  if (c.width !== Math.round(w * dp)) { c.width = Math.round(w * dp); c.height = Math.round(h * dp); }
+  ctx.setTransform(dp, 0, 0, dp, 0, 0); ctx.clearRect(0, 0, w, h);
+  const all = sets.flatMap(s => s.pts);
+  ctx.fillStyle = '#9BA5B4'; ctx.font = '10px system-ui'; ctx.textAlign = 'left'; ctx.fillText(opts.title || '', 4, 10);
+  if (all.length < 2) { ctx.textAlign = 'center'; ctx.fillText(opts.empty || 'no data', w / 2, h / 2); return; }
+  let x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  if (opts.square) { x0 = y0 = Math.min(x0, y0); x1 = y1 = Math.max(x1, y1); }
+  if (opts.y) [y0, y1] = opts.y; else { const pad = (y1 - y0) * 0.08 || 1; y0 -= pad; y1 += pad; }
+  const padx = (x1 - x0) * 0.05 || 1; x0 -= padx; x1 += padx;
+  const L = 34, B = 16, T = 14, X = v => L + (w - L - 6) * (v - x0) / (x1 - x0 || 1), Y = v => h - B - (h - B - T) * (v - y0) / (y1 - y0 || 1);
+  ctx.strokeStyle = '#26313D'; ctx.lineWidth = 1; ctx.textAlign = 'right';
+  for (const v of [y0, (y0 + y1) / 2, y1]) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(w - 6, Y(v)); ctx.stroke(); ctx.fillText(Math.abs(y1 - y0) < 5 ? v.toFixed(1) : String(Math.round(v)), L - 3, Y(v) + 3); }
+  ctx.textAlign = 'center'; for (const v of [x0, (x0 + x1) / 2, x1]) ctx.fillText(String(Math.round(v)), X(v), h - 3);
+  if (opts.square) { ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(X(x0), Y(y0)); ctx.lineTo(X(x1), Y(y1)); ctx.stroke(); ctx.setLineDash([]); }
+  for (const [v, col] of opts.hlines || []) if (v >= y0 && v <= y1) { ctx.strokeStyle = col; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(w - 6, Y(v)); ctx.stroke(); ctx.setLineDash([]); }
+  for (const s of sets) {
+    if (s.line && s.pts.length > 1) { ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.beginPath(); s.pts.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); ctx.stroke(); }
+    ctx.fillStyle = s.color; ctx.globalAlpha = s.line ? 1 : 0.35;
+    for (const [x, y] of s.pts) { ctx.beginPath(); ctx.arc(X(x), Y(y), s.line ? 3 : 2, 0, 7); ctx.fill(); }
+    ctx.globalAlpha = 1;
+  }
+}
+function renderBeat() {
+  const el = $('beat'), rs = chartRides().filter(r => r.data.has.alpha || r.data.has.rr);
+  if (!rs.length) { el.style.display = 'none'; return; }
+  const part = stretch && stretch.b - stretch.a >= 30;
+  $('beHead').textContent = `Beat to beat · ${part ? `stretch ${(stretch.a / 1000).toFixed(2)} to ${(stretch.b / 1000).toFixed(2)} km` : 'whole rides'}`;
+  const sets = [], alphas = [], rows = [];
+  for (const r of rs) {
+    const d = r.data, S = d.series;
+    let k0 = 0, k1 = S.n - 1;
+    if (part) { const ks = []; for (let m = 0; m < d.idx.x.length; m++) if (d.idx.x[m] >= stretch.a && d.idx.x[m] <= stretch.b) ks.push(d.idx.i[m]); if (ks.length) { k0 = ks[0]; k1 = ks[ks.length - 1]; } }
+    const avgOf = a => { let s = 0, n = 0; for (let k = k0; k <= k1; k++) if (a[k] != null) { s += a[k]; n++; } return n ? s / n : null; };
+    const pts = alphaVsPower(d, part ? stretch.a : -Infinity, part ? stretch.b : Infinity);
+    sets.push({ color: r.color, pts: poincare(S, k0, k1) });
+    alphas.push({ color: r.color, pts, line: true });
+    let beats = 0; for (let k = k0; k <= k1; k++) beats += S.rr?.[k]?.length || 0;
+    rows.push({ r, beats, a: avgOf(d.lanes.alpha), art: avgOf(S.beat?.art || []), rmssd: avgOf(d.lanes.rmssd), w75: crossing(pts, 0.75), w50: crossing(pts, 0.5) });
+  }
+  $('beTable').innerHTML = '<tr><th>ride</th><th>beats</th><th>artifacts</th><th>α1</th><th>RMSSD</th><th title="power where alpha1 falls through 0.75 (about the first threshold)">0.75 at</th><th title="power where alpha1 falls through 0.5 (about the second threshold)">0.5 at</th></tr>' +
+    rows.map(x => `<tr><td><i style="background:${x.r.color}"></i>${stamp(x.r.start, x.r.tz)}</td><td>${x.beats}</td><td>${x.art == null ? '–' : (x.art * 100).toFixed(1) + ' %'}</td><td>${num(x.a, 2)}</td><td>${num(x.rmssd)} ms</td><td>${x.w75 == null ? '–' : Math.round(x.w75) + ' W'}</td><td>${x.w50 == null ? '–' : Math.round(x.w50) + ' W'}</td></tr>`).join('');
+  el.style.display = 'block';
+  miniPlot($('bePoin'), sets, { title: 'Poincaré: interval n+1 against n (ms)', square: true, empty: 'no beats here' });
+  miniPlot($('beAlpha'), alphas, { title: 'α1 against power (W, 20 W bins)', y: [0, 1.5], hlines: [[0.75, '#4AE858'], [0.5, '#E8524A']], empty: 'needs power and α1 (about 90 beats)' });
+}

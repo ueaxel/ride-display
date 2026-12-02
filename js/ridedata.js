@@ -1,20 +1,31 @@
 // Ride Compare, step 2: the samples of a ride, matching them onto a base ride's
 // road ("metres along the base route"), smoothing, and looking a value up at a
 // position. Pure functions, no DOM. See app-guide ride-compare/Plan_*.md.
-import { loadRide, interp } from './reference.js';
+import { loadRide, interp, readFit } from './reference.js';
+import { RollingDfa, filterRR } from './dfa.js';
 
 // ---- the samples of one .fit: parallel arrays, one entry per record (about 1 s)
 // t = moving seconds (timer pauses removed), dist = metres (the recorder's own), speed km/h
 export function loadSeries(buffer) {
   const { records, tz } = loadRide(buffer);
   const col = f => records.map(f);
-  return {
+  // beat-to-beat intervals (hrv messages, global 78: field 0, up to 5 per message, ms): they carry no clock,
+  // so each belongs to the record written just before it
+  const rr = new Array(records.length).fill(null);
+  let rec = -1, any = false;
+  for (const [msg, v] of readFit(buffer, { arrays: true })) {
+    if (msg === 20 && 253 in v && 5 in v) rec++;
+    else if (msg === 78 && rec >= 0 && rec < rr.length && 0 in v) { (rr[rec] ||= []).push(...(Array.isArray(v[0]) ? v[0] : [v[0]]).map(x => x / 1000)); any = true; }
+  }
+  const series = {
     tz, n: records.length,
     t: col(r => r.moving), elapsed: col(r => r.elapsed), dist: col(r => r.dist),
     lat: col(r => r.lat), lon: col(r => r.lon), alt: col(r => r.alt),
     speed: col(r => r.speed == null ? null : r.speed * 3.6),
-    power: col(r => r.power), hr: col(r => r.hr), cad: col(r => r.cadence),
+    power: col(r => r.power), hr: col(r => r.hr), cad: col(r => r.cadence), rr: any ? rr : null,
   };
+  if (any) series.beat = beatLanes(series);
+  return series;
 }
 
 // ---- base route: the base ride's own positions, thinned to >= 5 m spacing
@@ -117,6 +128,9 @@ export const LANES = [
   { key: 'hr', label: 'Heart rate' },
   { key: 'cad', label: 'Cadence rpm' },
   { key: 'gap', label: 'Time vs base s', zero: true },
+  { key: 'rr', label: 'Beat interval ms' },
+  { key: 'alpha', label: 'DFA α1', smooth: false, fixed: [0, 1.5], marks: [[0.75, '#4AE858'], [0.5, '#E8524A']] },
+  { key: 'rmssd', label: 'RMSSD ms', smooth: false },
 ];
 
 // Everything the charts need for one ride, relative to the base ride:
@@ -126,6 +140,7 @@ export function prepareRide(series, base, route, proj, { win = 15, isBase = fals
   const lanes = {};
   for (const L of LANES) {
     if (L.key === 'gap') { lanes.gap = timeGap(base, series, xs); continue; }
+    if (L.key === 'rr' || L.key === 'alpha' || L.key === 'rmssd') { const b = series.beat?.[L.key]; lanes[L.key] = !b ? series.t.map(() => null) : L.key === 'rr' ? smooth(b, win) : b.slice(); continue; }
     const raw = series[L.key];
     const dead = (L.key === 'power' || L.key === 'cad') && raw.every(z => z == null || z === 0);   // no sensor: all zero
     lanes[L.key] = dead ? raw.map(() => null) : L.smooth === false ? raw.slice() : smooth(raw, win);
@@ -186,4 +201,64 @@ export function hrPowerPoints(data, a, b, step = 4) {
     if (p != null && h != null && p > 0 && h > 0) out.push([p, h]);
   }
   return out;
+}
+
+// ---- step 5: beat to beat ----------------------------------------------------------
+// From the R-R intervals of a ride (series.rr: seconds per record, or null), one value per record:
+//   rr    mean beat interval of that second (ms)
+//   alpha DFA alpha1 over the last 120 s, refreshed every 5 s as in the live tile; null where it is not
+//         reliable (more than 5 % artifacts or fewer than 90 clean beats)
+//   rmssd root mean square of successive differences over the last 60 s of clean beats (ms)
+//   art   fraction of artifact beats in the alpha1 window
+export function beatLanes(series) {
+  const n = series.n, nul = () => new Array(n).fill(null);
+  const out = { rr: nul(), alpha: nul(), rmssd: nul(), art: nul() };
+  const dfa = new RollingDfa(), win = [];                     // win: beats of the last 60 s for RMSSD
+  for (let k = 0; k < n; k++) {
+    const list = series.rr?.[k], now = series.elapsed[k];
+    if (list?.length) {
+      out.rr[k] = list.reduce((a, b) => a + b, 0) / list.length * 1000;
+      for (const r of list) { dfa.add(r, now); win.push({ t: now, r }); }
+    }
+    while (win.length && win[0].t < now - 60) win.shift();
+    if (dfa.value != null && dfa.reliable && dfa.beats.length) { out.alpha[k] = dfa.value; out.art[k] = dfa.artifact; }
+    if (win.length >= 20) {
+      const c = filterRR(win.map(b => b.r)).clean;
+      if (c.length >= 15) { let s = 0; for (let i = 1; i < c.length; i++) s += (c[i] - c[i - 1]) ** 2; out.rmssd[k] = Math.sqrt(s / (c.length - 1)) * 1000; }
+    }
+  }
+  return out;
+}
+
+// Poincaré points (each clean beat interval against the next, ms) of the records k0..k1
+export function poincare(series, k0 = 0, k1 = series.n - 1, max = 2000) {
+  const rr = [];
+  for (let k = Math.max(0, k0); k <= Math.min(series.n - 1, k1); k++) if (series.rr?.[k]) rr.push(...series.rr[k]);
+  const c = filterRR(rr).clean, pts = [];
+  for (let i = 0; i + 1 < c.length; i++) pts.push([c[i] * 1000, c[i + 1] * 1000]);
+  const step = Math.ceil(pts.length / max);
+  return step > 1 ? pts.filter((_, i) => i % step === 0) : pts;
+}
+
+// alpha1 against power for the ramp test: median alpha1 in 20 W bins (bins with >= 5 samples), over the
+// samples of the ride inside [a, b] on the x axis. Returns [[watts, alpha1], ...] sorted by watts.
+export function alphaVsPower(data, a = -Infinity, b = Infinity, bin = 20) {
+  const S = data.series, P = data.p30 || (data.p30 = smooth(S.power, 30)), bins = new Map();
+  for (let m = 0; m < data.idx.x.length; m++) {
+    if (data.idx.x[m] < a || data.idx.x[m] > b) continue;
+    const k = data.idx.i[m], al = data.lanes.alpha[k], p = P[k];
+    if (al == null || !(p > 0)) continue;
+    const key = Math.round(p / bin) * bin;
+    if (!bins.has(key)) bins.set(key, []);
+    bins.get(key).push(al);
+  }
+  return [...bins].filter(([, v]) => v.length >= 5).map(([w, v]) => [w, v.sort((x, y) => x - y)[v.length >> 1]]).sort((x, y) => x[0] - y[0]);
+}
+// the watts at which alpha1 first falls below `level` (linear between bins), or null
+export function crossing(pts, level = 0.75) {
+  for (let i = 1; i < pts.length; i++) {
+    const [w0, a0] = pts[i - 1], [w1, a1] = pts[i];
+    if (a0 >= level && a1 < level) return w0 + (w1 - w0) * (a0 - level) / (a0 - a1);
+  }
+  return null;
 }

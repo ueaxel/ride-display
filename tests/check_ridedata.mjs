@@ -1,7 +1,7 @@
 // node tests/check_ridedata.mjs: Ride Compare step 2: samples, matching onto a base road, smoothing, lookup.
 import { buildFit } from '../js/fitwriter.js';
 import { projection } from '../js/ridelib.js';
-import { loadSeries, makeRoute, matchToRoute, smooth, onAxis, sampleAt, timeGap, prepareRide, snapToRoute, stretchStats, hrPowerPoints } from '../js/ridedata.js';
+import { loadSeries, makeRoute, matchToRoute, smooth, onAxis, sampleAt, timeGap, prepareRide, snapToRoute, stretchStats, hrPowerPoints, beatLanes, poincare, alphaVsPower, crossing } from '../js/ridedata.js';
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
 const near = (name, v, lo, hi) => { const ok = v >= lo && v <= hi; if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, v, `(want ${lo}..${hi})`); };
@@ -106,5 +106,40 @@ check('sampleAt nearest', [sampleAt(ax, 12), sampleAt(ax, 29), sampleAt(ax, 500)
   const pts = hrPowerPoints(p, 0, 199 * M, 10);
   check('hr/power points', [pts.length >= 15, pts[0]], [true, [200, 140]]);
 }
+
+// ---- step 5: beat to beat from a real .fit with hrv messages
+{
+  let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32, gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+  const n = 400, idx = Array.from({ length: n }, (_, i) => i), arr = v => idx.map(() => v);
+  // white-noise beats (alpha1 about 0.5), about 1.2 beats per second, handed to the writer per second
+  const rr = []; let owed = 0;
+  for (let i = 0; i < n; i++) { const l = []; owed += 1.2; while (owed >= 1) { l.push(0.8 + 0.03 * gauss()); owed -= 1; } rr.push(l); }
+  const S = { wall: idx.map(i => Date.UTC(2026, 10, 30, 7, 0, 0) + i * 1000), power: idx.map(i => 100 + i * 0.5), hr: arr(140), cad: arr(90), speed: arr(8), dist: idx.map(i => i * 8),
+    lat: arr(53.35), lon: idx.map(i => -6.26 + i * 0.0001), alt: arr(null), rr };
+  const ser = loadSeries(buildFit(S, { indoor: false }).buffer.slice(0));
+  check('series has R-R per record', [ser.rr[10].length >= 1, ser.rr[10].every(v => v > 0.6 && v < 1)], [true, true]);
+  const total = ser.rr.reduce((a, l) => a + (l ? l.length : 0), 0);
+  check('all beats read back (within the 1 ms rounding)', total, rr.reduce((a, l) => a + l.length, 0));
+  near('R-R round trip (ms)', ser.rr[50][0] * 1000, rr[50][0] * 1000 - 1, rr[50][0] * 1000 + 1);
+  near('mean beat interval lane ~800 ms', ser.beat.rr[200], 700, 900);
+  check('alpha1 is not shown until 90 clean beats exist', [ser.beat.alpha[20], ser.beat.alpha[60]], [null, null]);
+  near('alpha1 of white noise at 300 s', ser.beat.alpha[300], 0.35, 0.7);
+  near('RMSSD of 30 ms noise (about 42 ms)', ser.beat.rmssd[300], 30, 55);
+  near('artifacts in the window are few', ser.beat.art[300], 0, 0.03);
+  const base = prepareRide(ser, ser, makeRoute(ser, proj), proj, { isBase: true });
+  check('alpha, rr and rmssd lanes exist', [base.has.alpha, base.has.rr, base.has.rmssd], [true, true, true]);
+  const pc = poincare(ser, 100, 300);
+  check('Poincaré pairs', [pc.length > 150, pc[0].length], [true, 2]);
+  const ap = alphaVsPower(base, 0, Infinity);
+  check('alpha1 against power has bins', ap.length >= 3 && ap.every(([w, a]) => w >= 100 && a > 0), true);
+  // alternating 0.8 / 0.9 intervals: RMSSD is exactly 100 ms
+  const alt = { n: 100, elapsed: idx.slice(0, 100), rr: idx.slice(0, 100).map(i => [i % 2 ? 0.9 : 0.8]) };
+  near('RMSSD of an alternating series', beatLanes(alt).rmssd[90], 99, 101);
+  const none = loadSeries(buildFit({ ...S, rr: undefined }, { indoor: false }).buffer.slice(0));
+  check('a ride without R-R has no beat lanes', [none.rr, none.beat], [null, undefined]);
+}
+// crossing: alpha falls through 0.75 between 160 W (0.9) and 180 W (0.6): at 170 W
+check('crossing of 0.75', crossing([[140, 1.1], [160, 0.9], [180, 0.6], [200, 0.4]], 0.75), 170);
+check('no crossing when alpha stays high', crossing([[140, 1.1], [160, 0.9]], 0.75), null);
 
 process.exit(fails ? 1 : 0);
