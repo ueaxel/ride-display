@@ -1,5 +1,7 @@
 // node tests/check_straps.mjs: two heart-rate straps worn at once: put them on one clock, pair the beats, measure the difference.
-import { beatTimes, alignStraps, strapStats, pairsCsv } from '../js/strapcompare.js';
+import { beatTimes, alignStraps, strapStats, pairsCsv, compareHr } from '../js/strapcompare.js';
+import { watchHr } from '../js/watchfit.js';
+import { buildFit } from '../js/fitwriter.js';
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
 const near = (name, v, lo, hi) => { const ok = v >= lo && v <= hi; if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, typeof v === 'number' ? v.toFixed(3) : v, `(want ${lo}..${hi})`); };
@@ -70,5 +72,23 @@ near('beat time of beat 300 is within the latency of the true time', TA[300] - t
   const B = strap(0.15, 0.002, [10]), csv = pairsCsv(alignStraps(A.slice(0, 30), B.slice(0, 30)), 'HRM', 'H10').split('\n');
   check('csv header', csv[0], 'beat_time_s,HRM_rr_ms,H10_rr_ms,diff_ms,note');
   check('csv has the unpaired beat and the mismatch', [csv.some(l => l.includes('only HRM')), csv.some(l => l.includes('missed or added'))], [true, true]);
+}
+// ---- a watch's heart rate against a strap: the watch follows 6 s late, reads 3 bpm high and is a bit noisy
+{
+  const t0 = Date.UTC(2026, 11, 1, 10, 0, 0), hrAt = s => 110 + 25 * Math.sin(s / 40) + 10 * Math.sin(s / 13);
+  const strapHr = [], watch = [];
+  for (let s = 0; s < 600; s++) { strapHr.push({ t: t0 + s * 1000 + 300 * rnd(), hr: Math.round(hrAt(s)) }); watch.push({ t: t0 + s * 1000, hr: Math.round(hrAt(s - 6) + 3 + 1.5 * gauss()) }); }
+  const c = compareHr(watch, strapHr);
+  check('watch lag found: 6 s behind', c.lag, 6);
+  near('watch reads about 3 bpm high', c.mean, 2.4, 3.6);
+  near('spread about 1.5 bpm', c.sd, 0.8, 2.5);
+  near('correlation near 1', c.r, 0.98, 1);
+  near('most within 5 bpm (3 bpm bias plus noise)', c.within5, 85, 100);
+  check('too little data gives null', compareHr(watch.slice(0, 10), strapHr.slice(0, 10)), null);
+  // a watch .fit: heart rate per record and hrv messages recognised
+  const n = 30, idx = Array.from({ length: n }, (_, i) => i), arr = v => idx.map(() => v);
+  const S = { wall: idx.map(i => t0 + i * 1000), power: arr(null), hr: idx.map(i => 100 + i), cad: arr(null), speed: arr(1.4), dist: idx.map(i => i * 1.4), lat: arr(53.35), lon: idx.map(i => -6.26 + i * 1e-5), alt: arr(null), rr: idx.map(i => i % 2 ? [0.7, 0.7] : null) };
+  const w = watchHr(buildFit(S, { indoor: false }).buffer.slice(0));
+  check('watch fit: heart rate per record with Unix times', [w.samples.length, w.samples[0].hr, Math.abs(w.start - t0) <= 1000, w.hasHrv], [30, 100, true, true]);
 }
 process.exit(fails ? 1 : 0);

@@ -87,3 +87,35 @@ export function pairsCsv(r, nameA = 'A', nameB = 'B') {
   for (const x of all) rows.push(`${x.t.toFixed(3)},${f(x.a)},${f(x.b)},${f(x.diff)},${x.note}`);
   return rows.join('\n') + '\n';
 }
+
+// ---- a watch's heart rate against a strap's ------------------------------------------------
+// watch, ref: [{ t: ms (Unix), hr }]. The watch's optical sensor usually lags a strap by a few seconds,
+// so the lag (seconds the watch is behind) is searched in -maxLag..+maxLag for the one that makes the two
+// curves most alike. Returns null with fewer than 20 seconds in common.
+export function compareHr(watch, ref, { maxLag = 20 } = {}) {
+  const perSecond = list => {
+    const sum = new Map();
+    for (const p of list) { if (!(p.hr > 0)) continue; const k = Math.round(p.t / 1000), e = sum.get(k) || [0, 0]; e[0] += p.hr; e[1]++; sum.set(k, e); }
+    return new Map([...sum].map(([k, [s, n]]) => [k, s / n]));
+  };
+  const W = perSecond(watch), R = perSecond(ref);
+  // the lag with the smallest spread of the differences (not the smallest mean difference: a constant
+  // offset between sensors must not hide the lag)
+  let best = null;
+  for (let lag = -maxLag; lag <= maxLag; lag++) {
+    let n = 0, sum = 0, sq = 0;
+    for (const [k, w] of W) { const r = R.get(k - lag); if (r != null) { const d = w - r; n++; sum += d; sq += d * d; } }
+    if (n < 20) continue;
+    const sdv = Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2));
+    if (!best || sdv < best.sd - 1e-9) best = { lag, n, sd: sdv };
+  }
+  if (!best) return null;
+  const pairs = [];
+  for (const [k, w] of [...W].sort((a, b) => a[0] - b[0])) { const r = R.get(k - best.lag); if (r != null) pairs.push({ t: k * 1000, w, s: r }); }
+  const n = pairs.length, d = pairs.map(p => p.w - p.s), mean = d.reduce((a, b) => a + b, 0) / n;
+  const sd = Math.sqrt(d.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1)), mae = d.reduce((a, b) => a + Math.abs(b), 0) / n;
+  const mw = pairs.reduce((a, p) => a + p.w, 0) / n, ms = pairs.reduce((a, p) => a + p.s, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (const p of pairs) { sxy += (p.w - mw) * (p.s - ms); sxx += (p.w - mw) ** 2; syy += (p.s - ms) ** 2; }
+  return { lag: best.lag, n, mean, sd, mae, within5: 100 * d.filter(v => Math.abs(v) <= 5).length / n, r: sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null, pairs };
+}
