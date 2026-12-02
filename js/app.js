@@ -26,7 +26,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '57 · 261201_1120 (Polar H10: ECG + live DFA alpha1)';
+export const APP_VERSION = '57 · 261201_1552 (Polar H10: ECG + live DFA alpha1)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -498,6 +498,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
   { const a = alphaOn() && alphaFresh() ? live.alpha1 : null, g = $('gAlpha');   // DFA alpha1 on the handlebar screen
     g.textContent = alphaOn() ? `α1 ${a == null ? '–' : a.toFixed(2)}` : '';
     g.style.color = a == null ? '' : a >= 0.75 ? '#4AE858' : a >= 0.5 ? '#FFD866' : '#E8524A'; g.style.opacity = a != null && !live.alpha1Ok ? 0.55 : 1; }
+  { const c = $('gAlphaTrace'), on = alphaOn() && S.alpha1.some(v => v != null); c.classList.toggle('on', on); if (on) D.drawAlphaTrace(c, S, { window: 600, compact: true }); }   // α1 history over the map
   $('gOx').textContent = oxOn() ? `SpO2 ${oxG.spo2 ?? '–'} %` : '';
   $('gDist').textContent = `${((last(S.dist) ?? 0) / 1000).toFixed(2)} km`;
   $('gLeft').textContent = ref ? `${(Math.max(0, ref.total - (you ?? 0)) / 1000).toFixed(2)} km to go` : '';

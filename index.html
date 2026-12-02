@@ -297,6 +297,9 @@
   body[data-mode=ghost] .gfoot { flex:none; }
   #gAlpha { padding:3px 10px; border:1px solid var(--line); border-radius:999px; font-weight:700; font-size:16px; background:var(--panel); }
   #gAlpha:empty { display:none; }
+  #gAlphaTrace { position:absolute; left:8px; bottom:8px; width:min(60%,240px); height:76px; background:rgba(11,15,20,.6); border:1px solid rgba(255,255,255,.12); border-radius:10px; pointer-events:none; display:none; }
+  #gAlphaTrace.on { display:block; }
+  body.riding #gAlphaTrace { bottom:30%; }
   @media (max-height:520px) { #ecgScreen { height:34dvh; } }
   #dlgEcg { max-width:900px; background:#000; }
   #ecgScreen { width:100%; height:min(46vh, 320px); background:#000; border-radius:10px; }
@@ -379,7 +382,7 @@
   <canvas id="gauge"></canvas>
   <div class="gaugelab"><span>◀ behind</span><span>ahead ▶</span></div>
   <button id="gPeek" class="peekbtn" title="Show the top bar">☰</button>
-  <div id="gmapWrap"><canvas id="gmap"></canvas>
+  <div id="gmapWrap"><canvas id="gmap"></canvas><canvas id="gAlphaTrace" title="DFA α1, last 10 min"></canvas>
     <div class="offroute" id="gOff">off route</div>
     <div class="zoom"><button id="zIn">+</button><button id="zOut">−</button><button id="zHome" class="recenter" title="Back to where you are">◎</button></div></div>
   <div class="gnums">
