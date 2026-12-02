@@ -27,16 +27,27 @@ class Writer {
   constructor() { this.chunks = []; this.size = 0; this.defs = {}; }
   push(arr) { this.chunks.push(arr); this.size += arr.length; }
   // fields: [[number, type], ...]
-  define(local, glob, fields) {
-    const b = new Uint8Array(6 + 3 * fields.length);
-    b[0] = 0x40 | local; b[2] = 0; b[3] = glob & 0xFF; b[4] = glob >> 8; b[5] = fields.length;
+  // dev: [[fieldNumber, sizeInBytes], ...] developer fields (developer data index 0), values given to data() as devValues
+  define(local, glob, fields, dev = []) {
+    const b = new Uint8Array(6 + 3 * fields.length + (dev.length ? 1 + 3 * dev.length : 0));
+    b[0] = 0x40 | (dev.length ? 0x20 : 0) | local; b[2] = 0; b[3] = glob & 0xFF; b[4] = glob >> 8; b[5] = fields.length;
     fields.forEach(([num, type], i) => { b[6 + 3 * i] = num; b[7 + 3 * i] = T[type][1]; b[8 + 3 * i] = T[type][0]; });
+    if (dev.length) { let q = 6 + 3 * fields.length; b[q++] = dev.length; for (const [num, size] of dev) { b[q++] = num; b[q++] = size; b[q++] = 0; } }
     this.push(b);
-    this.defs[local] = fields;
+    this.defs[local] = fields; this.devs = this.devs || {}; this.devs[local] = dev;
   }
-  data(local, values) {
-    const fields = this.defs[local];
-    const size = 1 + fields.reduce((s, [, t]) => s + T[t][1], 0);
+  // a message with raw bytes for fields given as [[number, size, baseTypeId], ...] (strings, byte arrays)
+  rawMessage(local, glob, fields, bytes) {
+    const d = new Uint8Array(6 + 3 * fields.length);
+    d[0] = 0x40 | local; d[3] = glob & 0xFF; d[4] = glob >> 8; d[5] = fields.length;
+    fields.forEach(([num, size, base], i) => { d[6 + 3 * i] = num; d[7 + 3 * i] = size; d[8 + 3 * i] = base; });
+    this.push(d);
+    const b = new Uint8Array(1 + bytes.length); b[0] = local; b.set(bytes, 1); this.push(b);
+    this.defs[local] = null;
+  }
+  data(local, values, devValues = null) {
+    const fields = this.defs[local], dev = devValues ? this.devs[local] : [];
+    const size = 1 + fields.reduce((s, [, t]) => s + T[t][1], 0) + dev.reduce((s, [, sz]) => s + sz, 0);
     const b = new Uint8Array(size), dv = new DataView(b.buffer);
     b[0] = local;
     let p = 1;
@@ -48,6 +59,7 @@ class Writer {
       dv[set](p, v, true);
       p += sz;
     }
+    dev.forEach(([, sz], i) => { const v = devValues[i]; if (v == null || !Number.isFinite(v)) dv.setUint32(p, 0xFFFFFFFF, true); else dv.setFloat32(p, v, true); p += sz; });   // float32; invalid = all ones
     this.push(b);
   }
   // HRV message (global 78): field 0 "time" = up to 5 R-R intervals, uint16, scale 1000 (seconds);
@@ -100,7 +112,18 @@ export function buildFit(S, { indoor = true } = {}) {
   w.define(1, 21, [[253, 'u32'], [0, 'enum'], [1, 'enum']]);
   w.data(1, { 253: t0, 0: 0, 1: 0 });
   // records
-  w.define(2, 20, [[253, 'u32'], [0, 's32'], [1, 's32'], [2, 'u16'], [3, 'u8'], [4, 'u8'], [5, 'u32'], [6, 'u16'], [7, 'u16']]);
+  // DFA alpha1 and the share of artifact beats per second as developer fields "Alpha1" and "Artifacts"
+  // (the same names the Connect IQ alpha1 data field on a Garmin watch writes), when the ride has them
+  const hasAlpha = (S.alpha1 || []).some(v => v != null);
+  if (hasAlpha) {
+    const str = (txt, n) => { const o = new Uint8Array(n); for (let i = 0; i < txt.length && i < n - 1; i++) o[i] = txt.charCodeAt(i); return o; };
+    const cat = (...a) => { const o = new Uint8Array(a.reduce((q, x) => q + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
+    // developer_data_id (207): application id (16 bytes), developer data index 0, version 1
+    w.rawMessage(7, 207, [[1, 16, 0x0D], [3, 1, 0x02], [4, 4, 0x86]], cat(str('RideDisplayAlpha1', 16), Uint8Array.from([0]), Uint8Array.from([1, 0, 0, 0])));
+    // field_description (206): index, field number, base type float32 (0x88), name, units
+    [[0, 'Alpha1', ''], [1, 'Artifacts', '%']].forEach(([num, name, units]) => w.rawMessage(8, 206, [[0, 1, 0x02], [1, 1, 0x02], [2, 1, 0x02], [3, 16, 0x07], [8, 8, 0x07]], cat(Uint8Array.from([0, num, 0x88]), str(name, 16), str(units, 8))));
+  }
+  w.define(2, 20, [[253, 'u32'], [0, 's32'], [1, 's32'], [2, 'u16'], [3, 'u8'], [4, 'u8'], [5, 'u32'], [6, 'u16'], [7, 'u16']], hasAlpha ? [[0, 4], [1, 4]] : []);
   let last = t0;
   for (let i = 0; i < n; i++) {
     const ts = Math.max(last + 1, fitTime(S.wall[i]));
@@ -113,7 +136,7 @@ export function buildFit(S, { indoor = true } = {}) {
       2: alt(i) != null ? (alt(i) + 500) * 5 : null,
       3: S.hr[i] > 0 ? S.hr[i] : null, 4: S.cad[i], 5: S.dist[i] * 100, 6: S.speed[i] * 1000,
       7: S.power[i],
-    });
+    }, hasAlpha ? [S.alpha1[i] ?? null, S.rrArt?.[i] == null ? null : S.rrArt[i] * 100] : null);
     for (let k = 0; k < (S.rr?.[i]?.length || 0); k += 5) w.hrv(S.rr[i].slice(k, k + 5));   // R-R intervals of this second
     last = ts;
   }

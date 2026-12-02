@@ -71,4 +71,19 @@ near('demo easy alpha1 high', a1, 0.8, 1.6); near('demo hard alpha1 low', a2, 0.
   check('FIT HRV values', hrv.slice(0, 3), [800, 810, 790]);
   check('FIT HRV values: 3 + 6 beats', hrv.length, 9);
 }
+// FIT export also carries alpha1 / artifacts as developer fields, and the file still reads
+{
+  const { buildFit } = await import('../js/fitwriter.js');
+  const { readFit } = await import('../js/reference.js');
+  const n = 40, idx = Array.from({ length: n }, (_, i) => i), arr = v => idx.map(() => v);
+  const S = { wall: idx.map(i => 1.7e12 + i * 1000), power: arr(150), hr: idx.map(i => 100 + i), cad: arr(90), speed: arr(8), dist: idx.map(i => i * 8), lat: arr(53.35), lon: arr(-6.26), alt: arr(null),
+    alpha1: idx.map(i => i < 10 ? null : 0.5 + i / 100), rrArt: idx.map(i => i < 10 ? null : 0.02), rr: idx.map(() => [0.8]) };
+  const b = buildFit(S, { indoor: false }), text = Buffer.from(b).toString('latin1');
+  check('FIT names the developer fields', [text.includes('Alpha1'), text.includes('Artifacts')], [true, true]);
+  const recs = []; let hrv = 0;
+  for (const [msg, v] of readFit(b.buffer.slice(b.byteOffset, b.byteOffset + b.length))) { if (msg === 20) recs.push(v); if (msg === 78) hrv++; }
+  check('FIT with developer fields still reads: records, heart rate, hrv', [recs.length, recs[25][3], hrv], [40, 125, 40]);
+  const plain = buildFit({ ...S, alpha1: undefined, rrArt: undefined }, { indoor: false });
+  check('no alpha1: no developer fields', Buffer.from(plain).toString('latin1').includes('Alpha1'), false);
+}
 process.exit(fails ? 1 : 0);

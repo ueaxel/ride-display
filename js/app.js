@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '69 · 261201_2037 (Fix: repeated R-R intervals from a strap)';
+export const APP_VERSION = '70 · 261201_2118 (DFA alpha1 in the FIT file and in the saved rides CSV)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -766,9 +766,8 @@ class DemoGps {
   }
 }
 
-function saveCsv() {
+function csvText(S, stepList = []) {
   const n = S.dist.length;
-  if (!n) { banner('Nothing recorded yet.'); return; }
   const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse,dfa_alpha1,rr_artifact_pct,heart_rate_strap2,dfa_alpha1_strap2';
   const rows = [head];
   const f = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
@@ -776,11 +775,15 @@ function saveCsv() {
     rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.dist[i], 1),
       f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1), f(S.hrB?.[i]), f(S.alpha1B?.[i], 3)].join(','));
   }
-  if (steps.steps.length) {
+  if (stepList.length) {
     rows.push('', 'step_at_s,direction,from_w,to_w,delay_s,tau_s,amplitude_bpm,r2,hrr60_bpm');
-    for (const s of steps.steps) rows.push([s.t, s.up ? 'up' : 'down', f(s.pre), f(s.post), s.delay, f(s.tau, 1), f(s.A, 1), f(s.r2, 3), f(s.hrr60, 1)].join(','));
+    for (const s of stepList) rows.push([s.t, s.up ? 'up' : 'down', f(s.pre), f(s.post), s.delay, f(s.tau, 1), f(s.A, 1), f(s.r2, 3), f(s.hrr60, 1)].join(','));
   }
-  download(new Blob([rows.join('\n') + '\n'], { type: 'text/csv' }), 'csv');
+  return rows.join('\n') + '\n';
+}
+function saveCsv() {
+  if (!S.dist.length) { banner('Nothing recorded yet.'); return; }
+  download(new Blob([csvText(S, steps.steps)], { type: 'text/csv' }), 'csv');
 }
 
 function download(blob, ext) { downloadFor(S, mode, ext, blob); }
@@ -933,6 +936,9 @@ async function showRides() {
     const fitBtn = document.createElement('button'); fitBtn.textContent = 'Save FIT';
     fitBtn.onclick = () => downloadFor(r.S, r.mode, 'fit', new Blob([buildFit(r.S, { indoor: r.mode !== 'ghost' })], { type: 'application/vnd.ant.fit' }));
     row.append(fitBtn);
+    const csvBtn = document.createElement('button'); csvBtn.textContent = 'Save CSV';           // per-second table with heart rate and DFA α1
+    csvBtn.onclick = () => downloadFor(r.S, r.mode, 'csv', new Blob([csvText(r.S)], { type: 'text/csv' }));
+    row.append(csvBtn);
     if (navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.fit')] })) {
       const sh = document.createElement('button'); sh.textContent = 'Share';
       sh.onclick = () => shareFile(r.S, r.mode, 'fit', buildFit(r.S, { indoor: r.mode !== 'ghost' }));
