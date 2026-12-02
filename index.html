@@ -207,7 +207,7 @@
   .vnums .label { font-size:10px; }
   .vnums .v { white-space:nowrap; font-size:clamp(18px, 2.6vw, 44px); font-weight:700; line-height:1.05; font-variant-numeric:tabular-nums; text-shadow:0 1px 4px #000; }
   /* no Web Bluetooth (iPhone): no sensor or trainer controls, Play still works */
-  body.nobt header #btnHr, body.nobt header #btnTrainer, body.nobt header #btnCad, body.nobt header #btnOx, body.nobt header #ctlMode, body.nobt header #btnBrake { display:none; }
+  body.nobt header #btnHr, body.nobt header #btnHr2, body.nobt header #btnTrainer, body.nobt header #btnCad, body.nobt header #btnOx, body.nobt header #ctlMode, body.nobt header #btnBrake { display:none; }
   @media (max-height: 500px), (max-width: 640px) {
     body[data-mode=video] .banner { top:auto; bottom:8px; left:8px; right:auto; max-width:60%; }
   }
@@ -302,6 +302,7 @@
   body.riding #gAlphaTrace { bottom:30%; }
   @media (max-height:520px) { #ecgScreen { height:34dvh; } }
   #dlgEcg { max-width:900px; background:#000; }
+  #dlgStraps { max-width:760px; } #stTab { border-collapse:collapse; width:100%; font-size:14px; } #stTab th { text-align:right; color:var(--muted); font-weight:500; padding:3px 8px; } #stTab td { text-align:right; padding:3px 8px; font-variant-numeric:tabular-nums; } #stTab td:first-child, #stTab th:first-child { text-align:left; }
   #ecgScreen { width:100%; height:min(46vh, 320px); background:#000; border-radius:10px; }
   #dlgOx { max-width:760px; background:#000; }
   #oxScreen { width:100%; height:min(56vh, 400px); background:#000; border-radius:10px; }
@@ -312,6 +313,7 @@
 <header>
   <span class="title">Ride Display</span>
   <button id="btnHr" class="chip" data-short="HR" data-state="off">HR strap</button>
+  <button id="btnHr2" class="chip" data-short="HR2" data-state="off" style="display:none" title="Second heart-rate strap, worn at the same time to compare the two">HR strap 2</button>
   <button id="btnTrainer" class="chip wide" data-state="off">Trainer</button>
   <button id="btnCad" class="chip" data-short="Cad" data-state="off">Cadence</button>
   <button id="btnOx" class="chip" data-short="O2" data-state="off" title="Bluetooth fingertip pulse oximeter (SpO2)">SpO2</button>
@@ -586,6 +588,16 @@
   <div class="row"><button id="oxRec">● Record raw data</button><button id="oxRawSave">Save raw CSV</button><button id="oxHexBtn">Packets</button><button id="oxClose" class="primary">Close</button></div>
 </dialog>
 
+<dialog id="dlgStraps">
+  <h2 style="margin-top:0">Two straps, one chest</h2>
+  <p class="muted" id="stNote"></p>
+  <table id="stTab"></table>
+  <p id="stStats" style="line-height:1.5"></p>
+  <canvas id="stDiffC" style="width:100%;height:170px;display:block"></canvas>
+  <canvas id="stAlphaC" style="width:100%;height:170px;display:block;margin-top:8px"></canvas>
+  <div class="row"><select id="stWindow"><option value="300">last 5 min</option><option value="0">whole ride</option></select><button id="stCsvBtn">Save paired beats (CSV)</button><button id="stClose" class="primary">Close</button></div>
+</dialog>
+
 <dialog id="dlgEcg">
   <canvas id="ecgScreen"></canvas>
   <p id="ecgNote" class="muted"></p>
@@ -616,6 +628,8 @@
   <div class="row" style="justify-content:flex-start">
     <button id="mAllTrainer">Trainer not listed? Show all devices</button>
     <button id="mAllHr">HR strap: show all devices</button>
+    <button id="mHr2">Second HR strap (compare two)</button>
+    <button id="mStraps">Compare the two straps</button>
     <button id="mAllCad">Cadence sensor: show all devices</button>
     <button id="mAllOx">Oximeter: show all devices</button>
     <button id="mOx">Oximeter screen</button>

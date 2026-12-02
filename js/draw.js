@@ -778,3 +778,41 @@ export function drawEcg(canvas, x, peaks, fs = 130, seconds = 6) {
     if (p.bad) ctx.fillText('artifact', X(i), Math.max(24, Y(x[p.i]) - 18));
   }
 }
+
+
+// ---- two straps worn at once --------------------------------------------------------------
+// difference between the straps' intervals (B minus A, ms) for each paired beat, against time; the
+// band is +-10 ms, the line the mean difference. pairs: [{ t, diff, bad }]
+export function drawStrapDiff(canvas, pairs, { t0, t1 }) {
+  const ctx = fit(canvas), pts = pairs.filter(p => !p.bad && p.t >= t0 && p.t <= t1);
+  if (pts.length < 3) return message(ctx, 'differences appear once both straps send beats');
+  const lim = Math.max(15, Math.min(60, Math.ceil(Math.max(...pts.map(p => Math.abs(p.diff))) / 5) * 5));
+  const box = { L: 40, R: ctx.w - 8, T: 8, B: ctx.h - 20 };
+  const X = t => box.L + (box.R - box.L) * (t - t0) / (t1 - t0 || 1), Y = v => (box.T + box.B) / 2 - (box.B - box.T) / 2 * v / lim;
+  ctx.fillStyle = 'rgba(85,214,194,.10)'; ctx.fillRect(box.L, Y(10), box.R - box.L, Y(-10) - Y(10));
+  ctx.font = '11px system-ui'; ctx.textAlign = 'right'; ctx.lineWidth = 1;
+  for (const v of [-lim, -10, 0, 10, lim]) { ctx.strokeStyle = v === 0 ? '#6A7686' : C.grid; ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke(); ctx.fillStyle = C.muted; ctx.fillText(String(v), box.L - 4, Y(v) + 4); }
+  const mean = pts.reduce((s, p) => s + p.diff, 0) / pts.length;
+  ctx.strokeStyle = C.accent; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(box.L, Y(mean)); ctx.lineTo(box.R, Y(mean)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = C.teal; ctx.globalAlpha = 0.55;
+  for (const p of pts) { ctx.beginPath(); ctx.arc(X(p.t), Y(Math.max(-lim, Math.min(lim, p.diff))), 2, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+  ctx.fillText('interval B − A (ms) per beat · shaded ±10 ms · dashed = mean', (box.L + box.R) / 2, ctx.h - 5);
+}
+// alpha1 of strap A and strap B over the ride (per second values)
+export function drawStrapAlpha(canvas, a, b, { window = 600 } = {}) {
+  const ctx = fit(canvas), n = Math.max(a.length, b.length);
+  if (![...a, ...b].some(v => v != null)) return message(ctx, 'α1 of both straps appears after about 2 minutes');
+  const i0 = Math.max(0, n - window), span = Math.max(60, n - 1 - i0), box = { L: 34, R: ctx.w - 8, T: 8, B: ctx.h - 20 };
+  const X = i => box.L + (box.R - box.L) * (i - i0) / span, Y = v => box.B - (box.B - box.T) * Math.min(1.5, Math.max(0, v)) / 1.5;
+  ctx.font = '11px system-ui'; ctx.lineWidth = 1; ctx.textAlign = 'right';
+  for (const v of [0, 0.5, 1, 1.5]) { ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke(); ctx.fillStyle = C.muted; ctx.fillText(v.toFixed(1), box.L - 4, Y(v) + 4); }
+  for (const [v, col] of [[0.75, C.green], [0.5, C.red]]) { ctx.strokeStyle = col; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke(); }
+  ctx.setLineDash([]);
+  for (const [arr, col] of [[a, C.teal], [b, C.ghost]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.beginPath(); let pen = false;
+    for (let i = i0; i < arr.length; i++) { const v = arr[i]; if (v == null) { pen = false; continue; } if (pen) ctx.lineTo(X(i), Y(v)); else { ctx.moveTo(X(i), Y(v)); pen = true; } }
+    ctx.stroke();
+  }
+  ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.fillText('α1: strap A (teal) and strap B (purple), last 10 min', (box.L + box.R) / 2, ctx.h - 5);
+}

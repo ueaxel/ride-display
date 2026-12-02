@@ -4,7 +4,7 @@
 // or without Start. Kept on the device (IndexedDB, saved every 10 s) so a
 // reload doesn't lose it; exported as one CSV, one row per value.
 
-const COLS = ['pleth', 'beat', 'spo2', 'ox_pulse', 'pi', 'hr', 'rr_s', 'power', 'cadence', 'speed_kmh', 'lat', 'lon', 'gps_acc_m', 'alt_m', 'ecg_uv'];   // new columns only at the end: saved recordings index by position
+const COLS = ['pleth', 'beat', 'spo2', 'ox_pulse', 'pi', 'hr', 'rr_s', 'power', 'cadence', 'speed_kmh', 'lat', 'lon', 'gps_acc_m', 'alt_m', 'ecg_uv', 'hr_b', 'rr_b_s'];   // new columns only at the end: saved recordings index by position
 
 function db() {
   return new Promise((resolve, reject) => {
