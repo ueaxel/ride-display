@@ -1,0 +1,45 @@
+# Workout files for the trainer
+
+A workout here is a normal `.fit` ride whose power is the plan. Ride Display "re-rides" it: the R200 holds the
+watts of the file second by second. Build your own with `workout.mjs`.
+
+## Use a workout
+
+1. Connect the trainer (**Trainer**), the straps (**HR** for the first, ☰ → **Second HR strap** for the second) and, if you
+   want, record raw data (☰ → **Record raw data**).
+2. **No reference** → choose the `.fit` file.
+3. Resistance (top bar): **ghost power (ERG)**.
+4. Press **Start** and pedal. The trainer sets the watts; the screen shows the target (the ghost's power) next to yours.
+   Stop with **Stop** when you cannot continue, or at the end of the plan.
+
+The file is built with the app's own indoor physics (flat road, 76.5 kg rider + 1 kg + 10.5 kg bike), so riding
+exactly the plan keeps you level with the ghost, step by step.
+
+## The ramp test (α1 thresholds)
+
+`Ramp_test_100-320W_20W_per_3min.fit`: 5 min at 90 W, then 100, 120 … 320 W for 3 minutes each (36 min), then 5 min
+at 80 W. DFA α1 needs about two minutes of steady beats to settle, so the steps are 3 minutes. Go as far as is sensible
+and stop when α1 is clearly below 0.5 or you are done. Afterwards the app's α1-against-power plot gives the watts where α1
+falls through 0.75 and 0.5 (your two thresholds). Do it fresh, not after a hard day, and repeat every few weeks.
+
+## Make your own
+
+```
+node workouts/workout.mjs out.fit "<plan>"
+```
+
+| word | meaning |
+| --- | --- |
+| `10@120` | 10 minutes at 120 W |
+| `ramp(100,320,20,3)` | 100, 120 … 320 W, 3 minutes each |
+| `slope(100,300,20)` | a smooth ramp from 100 to 300 W over 20 minutes |
+| `rep(4;4@250 4@120)` | repeat 4 times: 4 minutes at 250 W, 4 minutes at 120 W |
+
+Examples (use your own thresholds, in watts, from the ramp test):
+
+```
+node workouts/workout.mjs easy.fit      "5@100 60@<watts just below your 0.75 point> 5@90"
+node workouts/workout.mjs intervals.fit "10@120 rep(4;4@<watts at your 0.5 point> 4@120) 10@100"
+```
+
+Test: `node tests/check_workouts.mjs`.
