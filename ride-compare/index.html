@@ -40,16 +40,26 @@
   #hint { left:10px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:12px; }
   @media (max-width:640px) { #status { display:none; } #bar { left:10px; right:10px; justify-content:flex-end; } #list { top:62px; max-height:calc(100dvh - 120px); } #hint { display:none; } }
   #credit { right:90px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:11px; }
-  #charts { left:10px; right:10px; bottom:10px; height:min(46vh, 400px); display:none; flex-direction:column; z-index:4; overflow:hidden; }
+  #charts { left:10px; right:10px; bottom:10px; height:var(--chh, min(46vh, 400px)); display:none; flex-direction:column; z-index:4; overflow:hidden; }
   #charts.on { display:flex; }
   #chHead { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; color:var(--muted); }
   #chHead select { font:inherit; color:var(--text); background:#1C2530; border:1px solid var(--line); border-radius:8px; padding:3px 6px; max-width:44vw; }
   #chHead .leg { display:flex; gap:12px; flex-wrap:wrap; margin-left:auto; }
   #chHead .leg span { white-space:nowrap; } #chHead .leg i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; }
   #chHead button { padding:3px 10px; border-radius:8px; }
+  #chResize { height:9px; cursor:ns-resize; flex:none; background:linear-gradient(#26313D,#26313D) center/36px 3px no-repeat; touch-action:none; }
+  #chHead button.active { background:var(--teal); color:#062520; border-color:var(--teal); }
+  details#chLanes { position:relative; } details#chLanes summary { cursor:pointer; list-style:none; padding:3px 10px; border:1px solid var(--line); border-radius:8px; background:#1C2530; color:var(--text); }
+  #chLanesBox { position:absolute; bottom:30px; left:0; z-index:6; background:#121821; border:1px solid var(--line); border-radius:10px; padding:6px 10px; display:flex; flex-direction:column; gap:3px; white-space:nowrap; color:var(--text); }
+  #stretch { display:none; top:62px; right:10px; width:min(470px, 60vw); padding:8px 10px; z-index:3; }
+  #stHead { font-size:13px; color:var(--muted); display:flex; gap:8px; align-items:center; margin-bottom:6px; } #stHead span { flex:1; }
+  #stretch button { padding:3px 10px; border-radius:8px; font-size:13px; }
+  #stTable { border-collapse:collapse; font-size:12px; width:100%; } #stTable th { text-align:right; font-weight:500; color:var(--muted); padding:2px 5px; } #stTable td { text-align:right; padding:2px 5px; font-family:ui-monospace, Menlo, monospace; }
+  #stTable th:first-child, #stTable td:first-child { text-align:left; white-space:nowrap; } #stTable i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:6px; }
+  #stScatter { width:100%; height:140px; display:block; margin-top:6px; }
   #chNote { padding:4px 10px; font-size:12px; color:#FFD866; display:none; }
   #chart { flex:1; width:100%; min-height:0; display:block; touch-action:none; cursor:crosshair; }
-  body.charts #hint, body.charts #scale, body.charts #credit { bottom:min(46vh, 400px); margin-bottom:20px; }
+  body.charts #hint, body.charts #scale, body.charts #credit { bottom:var(--chh, min(46vh, 400px)); margin-bottom:20px; }
   #scale { right:10px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:12px; }
 </style>
 </head>
@@ -57,8 +67,10 @@
 <canvas id="map"></canvas>
 <div id="list" class="float"><div id="listHead">Rides in this map window</div><div id="rows"></div></div>
 <div id="bar" class="float"><span id="status"></span><button id="btnFolder" class="primary">Choose Rides folder</button><button id="btnFit">Show all</button><button id="btnMap">Map: on</button></div>
+<div id="stretch" class="float"><div id="stHead-row" style="display:flex;gap:8px;align-items:center"><span id="stHead" style="flex:1"></span><button id="stZoom">Zoom to stretch</button><button id="stClear">Clear</button></div><div style="overflow-x:auto"><table id="stTable"></table></div><canvas id="stScatter"></canvas></div>
 <div id="charts" class="float">
-  <div id="chHead"><span>Base <select id="chBase"></select></span><span>x <select id="chX"><option value="route">along the base route</option><option value="own">own distance</option></select></span><span>average <select id="chSm"><option value="0">none</option><option value="5">5 s</option><option value="15" selected>15 s</option><option value="30">30 s</option><option value="60">60 s</option></select></span><button id="chReset">Reset zoom</button><span class="leg" id="chLeg"></span></div>
+  <div id="chResize" title="Drag to change the plot height"></div>
+  <div id="chHead"><span>Base <select id="chBase"></select></span><span>x <select id="chX"><option value="route">along the base route</option><option value="own">own distance</option></select></span><span>average <select id="chSm"><option value="0">none</option><option value="5">5 s</option><option value="15" selected>15 s</option><option value="30">30 s</option><option value="60">60 s</option></select></span><button id="chMark" title="Drag along a chart to mark a stretch (or hold Shift and drag, on a chart or along the base ride on the map)">Mark stretch</button><details id="chLanes"><summary>Lanes</summary><div id="chLanesBox"></div></details><button id="chReset">Reset zoom</button><span class="leg" id="chLeg"></span></div>
   <div id="chNote"></div><canvas id="chart"></canvas></div>
 <div id="pick" class="float"></div>
 <div id="empty" class="float"><b>Ride Compare</b><p>Choose the folder with your .fit files (for example <b>~/Rides</b>). Every ride is read once and kept in this browser; the files are never changed.</p><button id="btnFolder2" class="primary">Choose Rides folder</button></div>

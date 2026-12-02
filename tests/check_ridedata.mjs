@@ -1,7 +1,7 @@
 // node tests/check_ridedata.mjs: Ride Compare step 2: samples, matching onto a base road, smoothing, lookup.
 import { buildFit } from '../js/fitwriter.js';
 import { projection } from '../js/ridelib.js';
-import { loadSeries, makeRoute, matchToRoute, smooth, onAxis, sampleAt, timeGap, prepareRide } from '../js/ridedata.js';
+import { loadSeries, makeRoute, matchToRoute, smooth, onAxis, sampleAt, timeGap, prepareRide, snapToRoute, stretchStats, hrPowerPoints } from '../js/ridedata.js';
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
 const near = (name, v, lo, hi) => { const ok = v >= lo && v <= hi; if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, v, `(want ${lo}..${hi})`); };
@@ -81,6 +81,30 @@ check('sampleAt nearest', [sampleAt(ax, 12), sampleAt(ax, 29), sampleAt(ax, 500)
   check('base gap is 0 everywhere', b.lanes.gap.every(v => Math.abs(v) < 1e-9), true);
   const o = prepareRide(C, A, route, proj, { own: true });
   check('own distance mode uses the recorder distance', [o.xs[10], o.has.gap], [80, true]);
+}
+
+// ---- step 3: stretches
+{
+  const [mx, my] = proj.xy(...proj.ll(800, 7));
+  const sn = snapToRoute(route, mx, my);
+  near('snap: 7 m beside the road at 800 m', sn.d, 795, 805); near('snap: distance off', sn.off, 6.5, 7.5);
+  // a ride whose power and heart rate are known: 100 s at 200 W / 140 bpm, then 100 s at 200 W / 154 bpm (HR drifts up 14 bpm)
+  const R = line({ n: 200 }); R.power = R.power.map(() => 200); R.hr = R.hr.map((_, i) => i < 100 ? 140 : 154);
+  const p = prepareRide(R, R, makeRoute(R, proj), proj, { isBase: true, win: 1 });
+  const st = stretchStats(p, 0, 199 * M);
+  near('stretch seconds', st.seconds, 198, 200); near('stretch km', st.km, 1.58, 1.6);
+  check('stretch avg power', Math.round(st.avgP), 200);
+  near('stretch kJ (200 W for 199 s)', st.kj, 39, 40.5);
+  check('max HR', st.maxHr, 154);
+  near('HR drift = second half minus first half', st.drift, 13.5, 14.5);
+  near('decoupling: 154/140 more beats per watt = about -9 %', st.decoupling, -9.5, -8.5);
+  const part = stretchStats(p, 400, 780);
+  near('partial stretch is 47 s', part.seconds, 46, 48); check('no drift inside the first half', Math.round(part.drift * 10) / 10, 0);
+  check('empty stretch is null', stretchStats(p, 5000, 6000), null);
+  const noP = line({ n: 50 }); noP.power = noP.power.map(() => 0);
+  check('no power meter: power and kJ are null', [stretchStats(prepareRide(noP, noP, makeRoute(noP, proj), proj, { isBase: true }), 0, 400).avgP, stretchStats(prepareRide(noP, noP, makeRoute(noP, proj), proj, { isBase: true }), 0, 400).kj], [null, null]);
+  const pts = hrPowerPoints(p, 0, 199 * M, 10);
+  check('hr/power points', [pts.length >= 15, pts[0]], [true, [200, 140]]);
 }
 
 process.exit(fails ? 1 : 0);
