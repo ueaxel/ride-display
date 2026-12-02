@@ -1,0 +1,138 @@
+// Ride Compare, step 2: the samples of a ride, matching them onto a base ride's
+// road ("metres along the base route"), smoothing, and looking a value up at a
+// position. Pure functions, no DOM. See app-guide ride-compare/Plan_*.md.
+import { loadRide, interp } from './reference.js';
+
+// ---- the samples of one .fit: parallel arrays, one entry per record (about 1 s)
+// t = moving seconds (timer pauses removed), dist = metres (the recorder's own), speed km/h
+export function loadSeries(buffer) {
+  const { records, tz } = loadRide(buffer);
+  const col = f => records.map(f);
+  return {
+    tz, n: records.length,
+    t: col(r => r.moving), elapsed: col(r => r.elapsed), dist: col(r => r.dist),
+    lat: col(r => r.lat), lon: col(r => r.lon), alt: col(r => r.alt),
+    speed: col(r => r.speed == null ? null : r.speed * 3.6),
+    power: col(r => r.power), hr: col(r => r.hr), cad: col(r => r.cadence),
+  };
+}
+
+// ---- base route: the base ride's own positions, thinned to >= 5 m spacing
+// { x[], y[], d[] (own distance along the ride), proj }
+export function makeRoute(series, proj) {
+  const x = [], y = [], d = [];
+  for (let i = 0; i < series.n; i++) {
+    if (series.lat[i] == null) continue;
+    const [px, py] = proj.xy(series.lat[i], series.lon[i]);
+    if (x.length && Math.hypot(px - x[x.length - 1], py - y[y.length - 1]) < 5) continue;
+    x.push(px); y.push(py); d.push(series.dist[i]);
+  }
+  return { x, y, d };
+}
+
+const ON_ROUTE_M = 35;
+// Position of each sample along the route (metres of the base's own distance), or null where
+// the ride is not on the base's road (more than 35 m away). Follows the route in order, so a
+// road passed twice (a loop) is matched in the right pass.
+export function matchToRoute(route, series, proj) {
+  const n = route.x.length, out = new Array(series.n).fill(null);
+  if (n < 2) return out;
+  const near = (px, py, i0, i1) => {
+    let best = null;
+    for (let i = Math.max(0, i0); i < Math.min(n - 1, i1); i++) {
+      const ax = route.x[i], ay = route.y[i], vx = route.x[i + 1] - ax, vy = route.y[i + 1] - ay, L2 = vx * vx + vy * vy;
+      const f = L2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / L2)) : 0;
+      const off = Math.hypot(px - (ax + f * vx), py - (ay + f * vy));
+      if (!best || off < best.off) best = { i, off, d: route.d[i] + f * (route.d[i + 1] - route.d[i]) };
+    }
+    return best;
+  };
+  const avg = (route.d[n - 1] - route.d[0]) / (n - 1) || 5;        // metres per route point
+  const back = Math.ceil(100 / avg), ahead = Math.ceil(1500 / avg);
+  let idx = null, dist = -Infinity;
+  for (let k = 0; k < series.n; k++) {
+    if (series.lat[k] == null) continue;
+    const [px, py] = proj.xy(series.lat[k], series.lon[k]);
+    let m;
+    if (idx === null) {                                        // first fix: the earliest stretch of road it is on
+      m = null;
+      for (let i = 0; i < n - 1 && !m; i += Math.ceil(200 / avg)) { const c = near(px, py, i, i + Math.ceil(220 / avg)); if (c && c.off <= ON_ROUTE_M) m = c; }
+    } else {
+      m = near(px, py, idx - back, idx + ahead);
+      if (!m || m.off > ON_ROUTE_M) { const far = near(px, py, idx, n); if (far && far.off <= ON_ROUTE_M && (!m || far.off < m.off)) m = far; }   // lost it: look everywhere ahead
+    }
+    if (!m || m.off > ON_ROUTE_M) continue;                   // off the base's road: a gap
+    idx = m.i;
+    if (m.d >= dist || dist - m.d > 30) dist = m.d;            // small backwards jitter is ignored
+    out[k] = dist;
+  }
+  return out;
+}
+
+// ---- smoothing: moving average over `win` samples (about seconds), nulls skipped
+export function smooth(a, win) {
+  if (!win || win < 2) return a.slice();
+  const out = new Array(a.length).fill(null), h = win >> 1;
+  let sum = 0, cnt = 0;
+  const add = (i, s) => { if (a[i] != null) { sum += s * a[i]; cnt += s; } };
+  for (let i = 0; i < Math.min(a.length, h); i++) add(i, 1);
+  for (let i = 0; i < a.length; i++) {
+    if (i + h < a.length) add(i + h, 1);
+    if (i - h - 1 >= 0) add(i - h - 1, -1);
+    out[i] = a[i] == null || !cnt ? null : sum / cnt;
+  }
+  return out;
+}
+
+// ---- a ride on the shared x axis: xs (null where not matched), values per lane
+// Returns { xs, idx: {x: Float64Array, i: Int32Array} } where idx is the matched samples in order.
+export function onAxis(xs) {
+  const x = [], i = [];
+  let run = -Infinity;
+  for (let k = 0; k < xs.length; k++) if (xs[k] != null) { run = Math.max(run, xs[k]); x.push(run); i.push(k); }
+  return { x: Float64Array.from(x), i: Int32Array.from(i) };
+}
+// the sample nearest to position px (within maxGap metres), or -1
+export function sampleAt(idx, px, maxGap = 100) {
+  const n = idx.x.length;
+  if (!n) return -1;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (idx.x[m] <= px) lo = m; else hi = m; }
+  const k = Math.abs(idx.x[lo] - px) <= Math.abs(idx.x[hi] - px) ? lo : hi;
+  return Math.abs(idx.x[k] - px) <= maxGap ? idx.i[k] : -1;
+}
+
+// time against the base: seconds this ride is behind (+) or ahead (-) of the base at the same road position
+export function timeGap(base, series, xs) {
+  const bx = [], bt = [];
+  for (let k = 0; k < base.n; k++) if (k === 0 || base.dist[k] > bx[bx.length - 1]) { bx.push(base.dist[k]); bt.push(base.t[k]); }
+  return series.t.map((t, k) => xs[k] == null ? null : t - interp(bx, bt, xs[k]));
+}
+
+// ---- lanes of the stacked chart
+export const LANES = [
+  { key: 'alt', label: 'Elevation m', smooth: false },
+  { key: 'speed', label: 'Speed km/h' },
+  { key: 'power', label: 'Power W' },
+  { key: 'hr', label: 'Heart rate' },
+  { key: 'cad', label: 'Cadence rpm' },
+  { key: 'gap', label: 'Time vs base s', zero: true },
+];
+
+// Everything the charts need for one ride, relative to the base ride:
+// { series, xs, idx, lanes: { key: smoothed array }, has: { key: bool } }
+export function prepareRide(series, base, route, proj, { win = 15, isBase = false, own = false } = {}) {
+  const xs = own ? series.dist.slice() : isBase ? series.dist.map((d, k) => series.lat[k] == null ? null : d) : matchToRoute(route, series, proj);
+  const lanes = {};
+  for (const L of LANES) {
+    if (L.key === 'gap') { lanes.gap = timeGap(base, series, xs); continue; }
+    const raw = series[L.key];
+    const dead = (L.key === 'power' || L.key === 'cad') && raw.every(z => z == null || z === 0);   // no sensor: all zero
+    lanes[L.key] = dead ? raw.map(() => null) : L.smooth === false ? raw.slice() : smooth(raw, win);
+  }
+  const has = {};
+  for (const L of LANES) has[L.key] = lanes[L.key].some(v => v != null);
+  let lo = Infinity, hi = -Infinity;
+  for (const v of xs) if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  return { series, xs, idx: onAxis(xs), lanes, has, matchedKm: hi > lo ? (hi - lo) / 1000 : 0 };
+}
