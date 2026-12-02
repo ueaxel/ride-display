@@ -139,6 +139,7 @@ function showMapCredit() {
 
 // ------------------------------------------------------------ drawing
 function draw() {
+  saveState();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0E141B'; ctx.fillRect(0, 0, W, H);
@@ -314,6 +315,41 @@ $('pick').addEventListener('click', e => {
 });
 
 // ------------------------------------------------------------ library
+// ---- the address (#...) keeps what you were looking at: selected rides, base, map centre and zoom, chart settings,
+// so a reload (or a link) restores it. The rides' data needs the folder again (Chrome asks once per visit).
+let stateRestored = false, hashTimer = null;
+function saveState() {
+  clearTimeout(hashTimer);
+  hashTimer = setTimeout(() => {
+    if (!stateRestored || !proj || !rides.length) return;
+    const q = new URLSearchParams();
+    for (const k of selected.keys()) { const r = rides.find(x => x.key === k); if (r) q.append('r', r.path); }
+    const b = rides.find(r => r.key === baseKey);
+    if (b && selected.has(baseKey)) q.set('b', b.path);
+    const [lat, lon] = proj.ll(view.cx, view.cy);
+    q.set('c', `${lat.toFixed(5)},${lon.toFixed(5)}`); q.set('z', view.mpp.toFixed(2));
+    if (xMode !== 'route') q.set('x', xMode);
+    if (avg !== 15) q.set('a', String(avg));
+    if (zoom) q.set('xz', zoom.map(v => Math.round(v)).join(','));
+    if (stretch && stretch.b > stretch.a) q.set('st', `${Math.round(stretch.a)},${Math.round(stretch.b)}`);
+    history.replaceState(null, '', '#' + q.toString());
+  }, 400);
+}
+function restoreState() {                              // true if the address gave a map view
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (![...q.keys()].length) return false;
+  for (const p of q.getAll('r')) { const r = rides.find(x => x.path === p); if (r && !selected.has(r.key)) selected.set(r.key, nextColor()); }
+  const b = rides.find(r => r.path === q.get('b')); if (b && selected.has(b.key)) baseKey = b.key;
+  if (q.get('x') === 'own') { xMode = 'own'; $('chX').value = 'own'; }
+  if (q.get('a') != null && [0, 5, 15, 30, 60].includes(+q.get('a'))) { avg = +q.get('a'); $('chSm').value = String(avg); }
+  const nums = k => (q.get(k) || '').split(',').map(Number).filter(Number.isFinite);
+  if (nums('xz').length === 2) zoom = nums('xz');
+  if (nums('st').length === 2) stretch = { a: nums('st')[0], b: nums('st')[1] };
+  const c = nums('c'), z = +q.get('z');
+  let usedView = false;
+  if (c.length === 2 && z > 0 && proj) { [view.cx, view.cy] = proj.xy(c[0], c[1]); view.mpp = clampMpp(z); usedView = true; draw(); updateList(); }
+  return usedView;
+}
 function setRides(list) {
   rides = list;
   const all = rides.filter(r => r.track?.length);
@@ -323,7 +359,9 @@ function setRides(list) {
   }
   rides = prepare(all, proj || projection(0, 0));
   $('empty').style.display = rides.length ? 'none' : 'block';
-  fitAll();
+  if (!stateRestored) { stateRestored = true; if (!restoreState()) fitAll(); }      // first rides of this visit: what the address says, else everything
+  else { draw(); updateList(); }                                                    // later (folder read): keep the view
+  if (selected.size) refreshCharts();                                               // the ride objects are new: charts need their data again
 }
 async function load(entries) {
   files.clear(); for (const e of entries) files.set(e.path, e.file);
@@ -356,7 +394,7 @@ $('fileInput').onchange = async e => { await load(fitsFromFileList(e.target.file
   else if (h) { $('btnFolder').textContent = `Refresh “${h.name}”`; $('btnFolder').onclick = async () => { try { if (await h.requestPermission({ mode: 'read' }) === 'granted') { dir = h; await load(await findFits(h)); } else choose(); } catch (e) { choose(); } }; }
 })();
 addEventListener('resize', resize);
-window.__rideCompare = { refreshCharts, setStretch: (a, b) => { stretch = { a, b }; renderStretch(); drawChart(); draw(); }, getStretch: () => stretch, loaded, files, get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
+window.__rideCompare = { saveState, refreshCharts, setStretch: (a, b) => { stretch = { a, b }; renderStretch(); drawChart(); draw(); }, getStretch: () => stretch, loaded, files, get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
 
 
 // ------------------------------------------------------------ step 2: stacked charts of the selected rides
@@ -408,6 +446,7 @@ function xRange() {
 }
 let geo = null;
 function drawChart() {
+  saveState();
   const rs = chartRides(); if (!rs.length) return;
   const [x0, x1] = xRange();
   geo = drawLanes($('chart'), rs, { x0, x1, cursor: cursorM, stretch, hidden: hiddenLanes, yzoom });
