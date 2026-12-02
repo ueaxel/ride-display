@@ -61,6 +61,13 @@ export class RawLog {
     });
   }
 
+  // every value of one column with its clock time: [{ at: Unix ms, v }] (for the strap comparison after a reload)
+  series(name) {
+    const c = COLS.indexOf(name), R = this.rec, out = [];
+    if (!R || c < 0) return out;
+    for (let i = 0; i < R.t.length; i++) if (R.col[i] === c) out.push({ at: R.start + R.t[i], v: R.val[i] });
+    return out;
+  }
   get seconds() { return this.rec && this.rec.t.length ? this.rec.t[this.rec.t.length - 1] / 1000 : 0; }
   get count() { return this.rec ? this.rec.t.length : 0; }
   get waveRate() { return this.waveDt > 0 ? 1 / this.waveDt : 0; }

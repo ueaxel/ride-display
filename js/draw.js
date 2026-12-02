@@ -816,3 +816,22 @@ export function drawStrapAlpha(canvas, a, b, { window = 600 } = {}) {
   }
   ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.fillText('α1: strap A (teal) and strap B (purple), last 10 min', (box.L + box.R) / 2, ctx.h - 5);
 }
+
+// heart-rate curves of the straps and a watch on one time axis. sets: [{ color, label, pts: [[Unix ms, bpm]] }]
+export function drawHrTraces(canvas, sets) {
+  const ctx = fit(canvas), all = sets.flatMap(x => x.pts);
+  if (all.length < 2) return message(ctx, 'heart-rate curves appear once the watch file is loaded');
+  const t0 = Math.min(...all.map(p => p[0])), t1 = Math.max(...all.map(p => p[0])), lo = Math.floor(Math.min(...all.map(p => p[1])) / 10) * 10 - 5, hi = Math.ceil(Math.max(...all.map(p => p[1])) / 10) * 10 + 5;
+  const box = { L: 36, R: ctx.w - 8, T: 18, B: ctx.h - 20 }, X = t => box.L + (box.R - box.L) * (t - t0) / (t1 - t0 || 1), Y = v => box.B - (box.B - box.T) * (v - lo) / (hi - lo);
+  ctx.font = '11px system-ui'; ctx.textAlign = 'right'; ctx.lineWidth = 1;
+  for (let v = Math.ceil(lo / 20) * 20; v <= hi; v += 20) { ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke(); ctx.fillStyle = C.muted; ctx.fillText(String(v), box.L - 4, Y(v) + 4); }
+  ctx.textAlign = 'center'; ctx.fillStyle = C.muted;
+  for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ctx.fillText(new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), X(t), ctx.h - 5); }
+  ctx.textAlign = 'left'; let lx = box.L;
+  for (const x of sets) {
+    ctx.strokeStyle = x.color; ctx.lineWidth = 2; ctx.beginPath();
+    x.pts.forEach(([t, v], i) => i && t - x.pts[i - 1][0] < 5000 ? ctx.lineTo(X(t), Y(v)) : ctx.moveTo(X(t), Y(v)));
+    ctx.stroke();
+    ctx.fillStyle = x.color; ctx.fillRect(lx, 5, 10, 10); ctx.fillStyle = C.muted; ctx.fillText(x.label, lx + 14, 14); lx += 20 + ctx.measureText(x.label).width;
+  }
+}

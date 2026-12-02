@@ -302,7 +302,7 @@
   body.riding #gAlphaTrace { bottom:30%; }
   @media (max-height:520px) { #ecgScreen { height:34dvh; } }
   #dlgEcg { max-width:900px; background:#000; }
-  #dlgStraps { max-width:760px; } #stTab { border-collapse:collapse; width:100%; font-size:14px; } #stTab th { text-align:right; color:var(--muted); font-weight:500; padding:3px 8px; } #stTab td { text-align:right; padding:3px 8px; font-variant-numeric:tabular-nums; } #stTab td:first-child, #stTab th:first-child { text-align:left; }
+  #dlgStraps { max-width:760px; } #stTab, #stWatchTab { border-collapse:collapse; width:100%; font-size:14px; } #stWatchTab th, #stTab th { text-align:right; color:var(--muted); font-weight:500; padding:3px 8px; } #stTab td, #stWatchTab td { text-align:right; padding:3px 8px; font-variant-numeric:tabular-nums; } #stTab td:first-child, #stTab th:first-child, #stWatchTab td:first-child, #stWatchTab th:first-child { text-align:left; }
   #ecgScreen { width:100%; height:min(46vh, 320px); background:#000; border-radius:10px; }
   #dlgOx { max-width:760px; background:#000; }
   #oxScreen { width:100%; height:min(56vh, 400px); background:#000; border-radius:10px; }
@@ -595,7 +595,11 @@
   <p id="stStats" style="line-height:1.5"></p>
   <canvas id="stDiffC" style="width:100%;height:170px;display:block"></canvas>
   <canvas id="stAlphaC" style="width:100%;height:170px;display:block;margin-top:8px"></canvas>
-  <div class="row"><select id="stWindow"><option value="300">last 5 min</option><option value="0">whole ride</option></select><button id="stCsvBtn">Save paired beats (CSV)</button><button id="stClose" class="primary">Close</button></div>
+  <h3 style="margin:14px 0 4px">Watch (for example a Forerunner 265)</h3>
+  <p class="muted" id="stWatchNote">Record a Walk (or any activity) on the watch at the same time, without pairing a strap to it, so it uses its own wrist sensor. Afterwards load its .fit file here (from Garmin Connect: ⋯ → Export Original, or from the watch's GARMIN/Activity folder).</p>
+  <table id="stWatchTab"></table>
+  <canvas id="stWatchC" style="width:100%;height:190px;display:block;margin-top:8px"></canvas>
+  <div class="row"><select id="stWindow"><option value="300">last 5 min</option><option value="0">whole ride</option></select><button id="stWatchBtn">Add watch recording (.fit)</button><button id="stCsvBtn">Save paired beats (CSV)</button><input id="stWatchFile" type="file" accept=".fit" hidden><button id="stClose" class="primary">Close</button></div>
 </dialog>
 
 <dialog id="dlgEcg">
