@@ -1,7 +1,7 @@
 // node tests/check_ridedata.mjs: Ride Compare step 2: samples, matching onto a base road, smoothing, lookup.
 import { buildFit } from '../js/fitwriter.js';
 import { projection } from '../js/ridelib.js';
-import { loadSeries, makeRoute, matchToRoute, smooth, onAxis, sampleAt, timeGap, prepareRide, snapToRoute, stretchStats, hrPowerPoints, beatLanes, poincare, alphaVsPower, crossing } from '../js/ridedata.js';
+import { loadSeriesGpx, loadSeries, makeRoute, matchToRoute, smooth, onAxis, sampleAt, timeGap, prepareRide, snapToRoute, stretchStats, hrPowerPoints, beatLanes, poincare, alphaVsPower, crossing } from '../js/ridedata.js';
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
 const near = (name, v, lo, hi) => { const ok = v >= lo && v <= hi; if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, v, `(want ${lo}..${hi})`); };
@@ -142,4 +142,15 @@ check('sampleAt nearest', [sampleAt(ax, 12), sampleAt(ax, 29), sampleAt(ax, 500)
 check('crossing of 0.75', crossing([[140, 1.1], [160, 0.9], [180, 0.6], [200, 0.4]], 0.75), 170);
 check('no crossing when alpha stays high', crossing([[140, 1.1], [160, 0.9]], 0.75), null);
 
+// ---- series from a .gpx: one sample per second, distance and speed from the positions
+{
+  const pts = Array.from({ length: 61 }, (_, i) => `<trkpt lat="53.35" lon="${(-6.26 + i * 0.00008).toFixed(6)}"><ele>${10 + i * 0.5}</ele><time>${new Date(Date.UTC(2026, 0, 1, 10, 0, i * 2)).toISOString().replace('.000', '')}</time></trkpt>`).join('');   // a point every 2 s
+  const s = loadSeriesGpx(`<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>${pts}</trkseg></trk></gpx>`);
+  check('resampled to 1 Hz (60 s of track = 121 samples)', s.n, 121);
+  near('distance: 60 steps of 0.00008 deg at 53.35 N, about 5.3 m each', s.dist[120], 310, 330);
+  near('speed in the middle ~ 9.6 km/h', s.speed[60], 8.5, 10.7);
+  check('no heart rate or power in a Strava gpx', [s.hr.every(v => v == null), s.power.every(v => v == null)], [true, true]);
+  check('moving seconds counted', s.t[120] >= 110, true);
+  check('elevation interpolated', Math.round(s.alt[1] * 100) / 100, 10.25);
+}
 process.exit(fails ? 1 : 0);

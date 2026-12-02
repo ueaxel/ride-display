@@ -2,8 +2,9 @@
 // rides in the map window, which ride a click hits).
 import { buildFit } from '../js/fitwriter.js';
 import { gzipSync } from 'zlib';
-import { readFitBuffer, dedupeRides, summarizeFit, thin, stamp, projection, prepare, ridesInWindow, ridesAt, allBox } from '../js/ridelib.js';
+import { readFitBuffer, dedupeRides, summarizeGpx, onlyRides, summarizeFit, thin, stamp, projection, prepare, ridesInWindow, ridesAt, allBox } from '../js/ridelib.js';
 let fails = 0;
+const near = (name, v, lo, hi) => { const ok = v >= lo && v <= hi; if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, v, `(want ${lo}..${hi})`); };
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
 
 // a ride along a line of latitude, one point per second at 8 m/s
@@ -80,5 +81,18 @@ check('box around all rides', b[0] < b[2] && b[1] < b[3], true);
   check('nothing to remove', dedupeRides([garmin, other]).dupes, 0);
   const third = mk('watch/1.fit', t0 + 5000, 42.0, { gps: true, hr: true, power: true, hrv: true, extra: 1 });
   check('three copies of one ride', [dedupeRides([strava, garmin, third]).dupes, dedupeRides([strava, garmin, third]).rides.length], [2, 1]);
+}
+// ---- .gpx (Strava's archive: rides that did not come from a Garmin)
+{
+  const gpx = (type, withTime = true, n = 120) => `<?xml version="1.0"?><gpx creator="StravaGPX" version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><metadata><time>2017-06-06T21:49:32Z</time></metadata><trk><name>Afternoon Ride</name><type>${type}</type><trkseg>` +
+    Array.from({ length: n }, (_, i) => `<trkpt lat="37.5231" lon="${(-122.2742 + i * 0.00005).toFixed(6)}"><ele>${6 + i / 10}</ele>${withTime ? `<time>${new Date(Date.UTC(2017, 5, 6, 21, 49, 32 + i)).toISOString().replace('.000', '')}</time>` : ''}</trkpt>`).join('') + '</trkseg></trk></gpx>';
+  const g = summarizeGpx(gpx('cycling'), '1024417528.gpx');
+  check('gpx summary: name, start, sport, gps', [g.name, g.start, g.sport, g.has.gps, g.has.hr, g.indoor], ['Afternoon Ride', Date.UTC(2017, 5, 6, 21, 49, 32), 'cycling', true, false, false]);
+  near('gpx distance: 119 steps of 0.00005 deg lon at 37.5 N, about 5 m each', g.km, 0.45, 0.55);
+  check('gpx minutes', g.minutes, 2);
+  check('gpx track points kept', g.track.length > 2, true);
+  let e3 = null; try { summarizeGpx(gpx('cycling', false)); } catch (e) { e3 = e.message; } check('a route without times is not a ride', /no times/.test(e3), true);
+  const mixed = onlyRides([{ sport: 'cycling' }, { sport: 'running' }, { sport: null }, { sport: 'virtualride' }, { sport: 'walking' }, { sport: 'ebikeride' }]);
+  check('runs and walks are skipped, rides kept', [mixed.rides.length, mixed.other], [4, 2]);
 }
 process.exit(fails ? 1 : 0);

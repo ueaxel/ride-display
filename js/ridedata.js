@@ -1,7 +1,7 @@
 // Ride Compare, step 2: the samples of a ride, matching them onto a base ride's
 // road ("metres along the base route"), smoothing, and looking a value up at a
 // position. Pure functions, no DOM. See app-guide ride-compare/Plan_*.md.
-import { loadRide, interp, readFit } from './reference.js';
+import { loadRide, interp, readFit, readGpx } from './reference.js';
 import { RollingDfa, filterRR } from './dfa.js';
 
 // ---- the samples of one .fit: parallel arrays, one entry per record (about 1 s)
@@ -26,6 +26,27 @@ export function loadSeries(buffer) {
   };
   if (any) series.beat = beatLanes(series);
   return series;
+}
+
+// ---- the samples of a .gpx: resampled to one per second (distance from the positions, speed from the distance)
+// No heart rate or power in Strava's GPX (unless the file has the Garmin extensions), so those lanes stay empty.
+export function loadSeriesGpx(text) {
+  const { pts } = readGpx(text), tp = pts.filter(p => p.time != null);
+  if (tp.length < 2) throw new Error('This .gpx has no times.');
+  const R = 6371000, rad = Math.PI / 180, d = (a, b) => { const dl = (b.lat - a.lat) * rad, dn = (b.lon - a.lon) * rad, h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  const cum = [0]; for (let i = 1; i < tp.length; i++) cum.push(cum[i - 1] + d(tp[i - 1], tp[i]));
+  const t0 = tp[0].time, n = Math.max(2, Math.round(tp[tp.length - 1].time - t0) + 1);
+  const dist = [], lat = [], lon = [], alt = [], hr = [], power = [], cad = [];
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const x = t0 + i; while (k + 2 < tp.length && tp[k + 1].time <= x) k++;
+    const a = tp[k], b = tp[k + 1], f = b.time > a.time ? Math.min(1, Math.max(0, (x - a.time) / (b.time - a.time))) : 0, mix = key => a[key] == null || b[key] == null ? null : a[key] + (b[key] - a[key]) * f;
+    dist.push(cum[k] + (cum[k + 1] - cum[k]) * f); lat.push(mix('lat')); lon.push(mix('lon')); alt.push(mix('ele')); hr.push(mix('hr')); power.push(mix('power')); cad.push(mix('cad'));
+  }
+  // speed over +-3 s, moving time: only seconds with some speed count
+  const speed = dist.map((_, i) => { const a = Math.max(0, i - 3), b = Math.min(n - 1, i + 3); return (dist[b] - dist[a]) / Math.max(1, b - a) * 3.6; });
+  const t = []; let mv = 0; for (let i = 0; i < n; i++) { if (speed[i] > 1) mv++; t.push(mv); }
+  return { tz: null, n, t, elapsed: dist.map((_, i) => i), dist, lat, lon, alt, speed, power: power.map(v => v == null ? null : v), hr, cad, rr: null };
 }
 
 // ---- base route: the base ride's own positions, thinned to >= 5 m spacing
