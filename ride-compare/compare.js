@@ -1,17 +1,26 @@
 // Ride Compare, step 1: library + map. All rides as thin grey lines; the rides
 // inside the map window listed top left (yymmdd_hhmm); click a line or a row to select.
+import { loadSeries, makeRoute, prepareRide, sampleAt } from '../js/ridedata.js';
+import { drawLanes } from '../js/ridecharts.js';
 import { stamp, projection, prepare, ridesInWindow, ridesAt, allBox, scan, findFits, fitsFromFileList, cachedRides, saveMisc, loadMisc } from '../js/ridelib.js';
 
 const $ = id => document.getElementById(id);
 const cv = $('map'), ctx = cv.getContext('2d');
 const COLORS = ['#55D6C2', '#FFD866', '#D86CFF', '#FF8A4C', '#6CA8FF', '#7BE06B', '#FF6B9A', '#C0C8D2'];
 let rides = [], proj = null, dir = null;
+const files = new Map();                           // path -> () => Promise<File>, for the rides of this visit
 const view = { cx: 0, cy: 0, mpp: 10 };           // centre (m) and metres per CSS pixel
 const selected = new Map();                        // ride key -> colour
 let hot = null;                                    // key of the ride under the pointer in the list
 let W = 0, H = 0, dpr = 1;
 
 const clampMpp = m => Math.min(300, Math.max(0.5, m));
+let baseKey = null, xMode = 'route', avg = 15;
+let cursorM = null, zoom = null;                    // crosshair (m along the base) and visible [x0, x1]
+const loaded = new Map();                           // key -> samples of a ride (lanes are rebuilt when base/average change)
+const failed = new Map();                           // key -> message
+function chartRides() { return [...selected].map(([k, color]) => { const r = rides.find(x => x.key === k); return r?.data ? { ...r, color } : null; }).filter(Boolean); }
+const sampleAtRide = (r, m) => sampleAt(r.data.idx, m);
 const status = t => { $('status').textContent = t; };
 
 // ------------------------------------------------------------ view
@@ -87,6 +96,12 @@ function draw() {
     line(r, mapOn ? '#E6ECF5' : '#8C97A6', mapOn ? 2 : 1.4, mapOn ? 0.8 : 0.38);
   }
   for (const r of rides) if (selected.has(r.key)) line(r, selected.get(r.key), 3, 1);
+  if (cursorM != null) for (const r of chartRides()) {
+    const k = sampleAtRide(r, cursorM);
+    if (k < 0 || r.data.series.lat[k] == null) continue;
+    const [sx, sy] = toScreen(...proj.xy(r.data.series.lat[k], r.data.series.lon[k]));
+    ctx.globalAlpha = 1; ctx.fillStyle = r.color; ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sx, sy, 6, 0, 7); ctx.stroke(); ctx.fill();
+  }
   const h = rides.find(r => r.key === hot);
   if (h) line(h, '#FFFFFF', 3.5, 1);
   ctx.globalAlpha = 1;
@@ -122,7 +137,7 @@ function updateList() {
 function toggle(r) {
   if (selected.has(r.key)) selected.delete(r.key);
   else { const used = new Set(selected.values()); selected.set(r.key, COLORS.find(c => !used.has(c)) || COLORS[selected.size % COLORS.length]); }
-  draw(); updateList();
+  draw(); updateList(); refreshCharts();
 }
 const byKey = k => rides.find(r => r.key === k);
 $('rows').addEventListener('click', e => { const el = e.target.closest('.row'); if (el?.dataset.k) toggle(byKey(el.dataset.k)); });
@@ -200,6 +215,7 @@ function setRides(list) {
   fitAll();
 }
 async function load(entries) {
+  files.clear(); for (const e of entries) files.set(e.path, e.file);
   status('Reading rides…');
   const list = await scan(entries, (i, n) => status(`Reading ${i} of ${n}…`));
   setRides(list);
@@ -231,4 +247,85 @@ $('fileInput').onchange = async e => { await load(fitsFromFileList(e.target.file
   else if (h) { $('btnFolder').textContent = `Refresh “${h.name}”`; $('btnFolder').onclick = async () => { try { if (await h.requestPermission({ mode: 'read' }) === 'granted') { dir = h; await load(await findFits(h)); } else choose(); } catch (e) { choose(); } }; }
 })();
 addEventListener('resize', resize);
-window.__rideCompare = { get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
+window.__rideCompare = { refreshCharts, loaded, files, get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
+
+
+// ------------------------------------------------------------ step 2: stacked charts of the selected rides
+const note = t => { const n = $('chNote'); n.textContent = t || ''; n.style.display = t ? 'block' : 'none'; };
+
+async function getSeries(r) {
+  if (loaded.has(r.key)) return loaded.get(r.key);
+  const get = files.get(r.path);
+  if (!get) throw new Error('allow the folder to load this ride');
+  const s = loadSeries(await (await get()).arrayBuffer());
+  loaded.set(r.key, s);
+  return s;
+}
+async function refreshCharts() {
+  const keys = [...selected.keys()];
+  document.body.classList.toggle('charts', keys.length > 0);
+  $('charts').classList.toggle('on', keys.length > 0);
+  if (!keys.length) { for (const r of rides) delete r.data; cursorM = null; zoom = null; draw(); return; }
+  if (!keys.includes(baseKey)) { baseKey = keys[0]; zoom = null; }
+  const sel = new Set(keys);
+  for (const r of rides) if (!sel.has(r.key)) delete r.data;
+  // fill the base chooser
+  const bs = $('chBase'); bs.innerHTML = keys.map(k => { const r = byKey(k); return `<option value="${esc(k)}">${stamp(r.start, r.tz)} ${esc(r.name)}</option>`; }).join(''); bs.value = baseKey;
+  // load the samples of what is selected
+  const msgs = [];
+  await Promise.all(keys.map(async k => { try { await getSeries(byKey(k)); failed.delete(k); } catch (e) { failed.set(k, e.message); } }));
+  for (const k of keys) if (failed.has(k)) msgs.push(`${byKey(k).name}: ${failed.get(k)}`);
+  const base = loaded.get(baseKey);
+  if (!base) { note(msgs.join(' · ') || 'The base ride could not be read.'); drawChart(); return; }
+  const route = xMode === 'route' && base.lat.some(v => v != null) ? makeRoute(base, proj) : null;
+  const own = xMode === 'own' || !route;
+  if (xMode === 'route' && !route) msgs.push('the base ride has no positions: using own distance');
+  for (const k of keys) {
+    const s = loaded.get(k); if (!s) continue;
+    const r = byKey(k);
+    r.data = prepareRide(s, base, route, proj, { win: avg, isBase: k === baseKey, own });
+    if (k !== baseKey && !own && r.data.matchedKm < 0.1) msgs.push(`${r.name}: not on the base ride's road`);
+  }
+  note(msgs.join(' · '));
+  drawChart(); draw();
+}
+function xRange() {
+  const base = byKey(baseKey)?.data; if (!base) return [0, 1];
+  const full = [0, Math.max(...base.xs.filter(v => v != null), 100)];
+  const all = chartRides(); let hi = full[1];
+  if (xMode === 'own') for (const r of all) hi = Math.max(hi, ...r.data.xs.filter(v => v != null));
+  return zoom || [0, hi];
+}
+let geo = null;
+function drawChart() {
+  const rs = chartRides(); if (!rs.length) return;
+  const [x0, x1] = xRange();
+  geo = drawLanes($('chart'), rs, { x0, x1, cursor: cursorM });
+  $('chLeg').innerHTML = rs.map(r => `<span><i style="background:${r.color}"></i>${stamp(r.start, r.tz)}${r.key === baseKey ? ' (base)' : ''}</span>`).join('');
+}
+$('chBase').onchange = e => { baseKey = e.target.value; zoom = null; refreshCharts(); };
+$('chX').onchange = e => { xMode = e.target.value; zoom = null; refreshCharts(); };
+$('chSm').onchange = e => { avg = +e.target.value; refreshCharts(); };
+$('chReset').onclick = () => { zoom = null; drawChart(); };
+// crosshair, wheel zoom, drag to move along
+{
+  const c = $('chart'); let drag = null;
+  const m = e => geo ? geo.mOf(e.clientX - c.getBoundingClientRect().left) : null;
+  c.addEventListener('pointermove', e => {
+    if (!geo) return;
+    if (drag) { const [x0, x1] = xRange(), d = (drag.px - e.clientX) / (geo.R - geo.L) * (x1 - x0); zoom = [drag.x0 + d, drag.x1 + d]; }
+    cursorM = m(e); drawChart(); draw();
+  });
+  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); const [x0, x1] = xRange(); drag = { px: e.clientX, x0, x1 }; });
+  c.addEventListener('pointerup', () => { drag = null; });
+  c.addEventListener('pointerleave', () => { if (!drag) { cursorM = null; drawChart(); draw(); } });
+  c.addEventListener('wheel', e => {
+    if (!geo) return; e.preventDefault();
+    const [x0, x1] = xRange(), at = m(e), f = Math.exp(e.deltaY * 0.0015);
+    zoom = [at - (at - x0) * f, at + (x1 - at) * f];
+    if (zoom[1] - zoom[0] < 100) zoom = [at - 50, at + 50];
+    drawChart();
+  }, { passive: false });
+  c.addEventListener('dblclick', () => { zoom = null; drawChart(); });
+}
+addEventListener('resize', () => drawChart());
