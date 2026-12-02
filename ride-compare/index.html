@@ -39,6 +39,9 @@
   #empty p { color:var(--muted); margin:8px 0 14px; line-height:1.4; }
   #hint { left:10px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:12px; }
   @media (max-width:640px) { #status { display:none; } #bar { left:10px; right:10px; justify-content:flex-end; } #list { top:62px; max-height:calc(100dvh - 120px); } #hint { display:none; } }
+  details#mapMenu { position:relative; } details#mapMenu summary { cursor:pointer; list-style:none; padding:8px 14px; border:1px solid var(--line); border-radius:10px; background:#1C2530; }
+  #mapBox { position:absolute; top:42px; right:0; z-index:8; background:#121821; border:1px solid var(--line); border-radius:12px; padding:8px 12px; display:flex; flex-direction:column; gap:6px; white-space:nowrap; font-size:14px; min-width:290px; }
+  #mapBox label.dis { color:#5C6675; } #mapBox hr { border:0; border-top:1px solid var(--line); margin:2px 0; } #mapBox p { margin:2px 0 0; font-size:12px; color:var(--muted); white-space:normal; max-width:280px; }
   #credit { right:90px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:11px; }
   #charts { left:10px; right:10px; bottom:10px; height:var(--chh, min(46vh, 400px)); display:none; flex-direction:column; z-index:4; overflow:hidden; }
   #charts.on { display:flex; }
@@ -66,7 +69,7 @@
 <body>
 <canvas id="map"></canvas>
 <div id="list" class="float"><div id="listHead">Rides in this map window</div><div id="rows"></div></div>
-<div id="bar" class="float"><span id="status"></span><button id="btnFolder" class="primary">Choose Rides folder</button><button id="btnFit">Show all</button><button id="btnMap">Map: on</button></div>
+<div id="bar" class="float"><span id="status"></span><button id="btnFolder" class="primary">Choose Rides folder</button><button id="btnFit">Show all</button><details id="mapMenu"><summary>Map</summary><div id="mapBox"></div></details></div>
 <div id="stretch" class="float"><div id="stHead-row" style="display:flex;gap:8px;align-items:center"><span id="stHead" style="flex:1"></span><button id="stZoom">Zoom to stretch</button><button id="stClear">Clear</button></div><div style="overflow-x:auto"><table id="stTable"></table></div><canvas id="stScatter"></canvas></div>
 <div id="charts" class="float">
   <div id="chResize" title="Drag to change the plot height"></div>
@@ -76,7 +79,7 @@
 <div id="empty" class="float"><b>Ride Compare</b><p>Choose the folder with your .fit files (for example <b>~/Rides</b>). Every ride is read once and kept in this browser; the files are never changed.</p><button id="btnFolder2" class="primary">Choose Rides folder</button></div>
 <div id="hint" class="float">drag: move · wheel / pinch: zoom · click a line or a row: select</div>
 <div id="scale" class="float"></div>
-<div id="credit" class="float">© OpenStreetMap contributors</div>
+<div id="credit" class="float"></div>
 <input id="fileInput" type="file" webkitdirectory multiple hidden>
 <script type="module" src="compare.js"></script>
 </body>

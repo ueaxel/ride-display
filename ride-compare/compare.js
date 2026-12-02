@@ -45,39 +45,82 @@ function fitAll() {
   draw(); updateList();
 }
 
-// ------------------------------------------------------------ background map (OpenStreetMap tiles, darkened)
-const tiles = new Map();                             // 'z/x/y' -> Image (kept: the newest 400)
-let mapOn = localStorage.getItem('rc-map') !== 'off';
-const tileImg = (z, x, y) => {
-  const k = `${z}/${x}/${y}`;
-  let im = tiles.get(k);
-  if (im) { tiles.delete(k); tiles.set(k, im); return im; }          // newest last
+// ------------------------------------------------------------ background map: a quiet base, optional layers on top
+// Raster tiles can't be switched feature by feature, so the menu offers calm base styles and a few overlays instead.
+const esri = path => (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/${z}/${y}/${x}`;
+const STYLES = {
+  none:   { label: 'No map (grid only)', line: '#8C97A6', lw: 1.4, la: 0.45 },
+  dark:   { label: 'Dark, minimal', url: esri('Canvas/World_Dark_Gray_Base'), maxZ: 16, line: '#E6ECF5', lw: 2, la: 0.85, labels: esri('Canvas/World_Dark_Gray_Reference'), credit: 'Esri, HERE, Garmin, © OpenStreetMap contributors' },
+  light:  { label: 'Light, minimal', url: esri('Canvas/World_Light_Gray_Base'), maxZ: 16, line: '#D6336C', lw: 2, la: 0.8, labels: esri('Canvas/World_Light_Gray_Reference'), credit: 'Esri, HERE, Garmin, © OpenStreetMap contributors' },
+  streets:{ label: 'Streets, detailed (OpenStreetMap, dark)', url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`, maxZ: 19, filter: 'invert(1) hue-rotate(180deg) brightness(.8) contrast(.9)', line: '#E6ECF5', lw: 2, la: 0.85, credit: '© OpenStreetMap contributors' },
+  topo:   { label: 'Topographic (contours, relief)', url: esri('World_Topo_Map'), maxZ: 19, line: '#D6336C', lw: 2.2, la: 0.85, credit: 'Esri, HERE, Garmin, USGS, © OpenStreetMap contributors' },
+  sat:    { label: 'Satellite', url: esri('World_Imagery'), maxZ: 19, line: '#FFE066', lw: 2, la: 0.9, credit: 'Esri, Maxar, Earthstar Geographics' },
+};
+const HILL = { url: esri('Elevation/World_Hillshade'), maxZ: 15, credit: 'Esri' };
+const mapCfg = Object.assign({ style: 'dark', labels: false, hill: false }, JSON.parse(localStorage.getItem('rc-map2') || '{}'));
+if (!STYLES[mapCfg.style]) mapCfg.style = 'dark';
+const mapOn = () => mapCfg.style !== 'none';
+const tiles = new Map();                             // url -> Image (kept: the newest 500)
+const tileImg = url => {
+  let im = tiles.get(url);
+  if (im) { tiles.delete(url); tiles.set(url, im); return im; }          // newest last
   im = new Image(); im.onload = () => { im.ok = true; draw(); }; im.onerror = () => { im.bad = true; };
-  im.src = `https://tile.openstreetmap.org/${k}.png`;
-  tiles.set(k, im);
-  if (tiles.size > 400) tiles.delete(tiles.keys().next().value);
+  im.src = url;
+  tiles.set(url, im);
+  if (tiles.size > 500) tiles.delete(tiles.keys().next().value);
   return im;
 };
 const tx = (lon, z) => (lon + 180) / 360 * 2 ** z;
 const ty = (lat, z) => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** z;
 const tlon = (x, z) => x / 2 ** z * 360 - 180;
 const tlat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
-function drawTiles() {
-  if (!mapOn || !proj) return;
-  const [x0, y0, x1, y1] = windowBox(), [latS, lonW] = proj.ll(x0, y0), [latN, lonE] = proj.ll(x1, y1);
-  const z = Math.max(2, Math.min(17, Math.round(Math.log2(156543.03 * Math.cos((latS + latN) / 2 * Math.PI / 180) / view.mpp))));
+// one tile layer over the window; `op` = how to blend it
+function drawLayer(layer, zWanted, bounds, { alpha = 1, mode = 'source-over' } = {}) {
+  const z = Math.min(zWanted, layer.maxZ), [latS, lonW, latN, lonE] = bounds;
   const a = Math.floor(tx(lonW, z)), b = Math.floor(tx(lonE, z)), c = Math.floor(ty(latN, z)), d = Math.floor(ty(latS, z));
   if ((b - a + 1) * (d - c + 1) > 80) return;                           // far too many: zoomed out beyond the library
   const n = 2 ** z;
-  ctx.filter = 'invert(1) hue-rotate(180deg) brightness(.8) contrast(.9)';   // the light map in dark colours
+  ctx.filter = layer.filter || 'none'; ctx.globalAlpha = alpha; ctx.globalCompositeOperation = mode;
   for (let y = c; y <= d; y++) for (let x = a; x <= b; x++) {
     if (y < 0 || y >= n) continue;
-    const im = tileImg(z, ((x % n) + n) % n, y);
+    const im = tileImg(layer.url(z, ((x % n) + n) % n, y));
     if (!im.ok) continue;
     const [sx0, sy0] = toScreen(...proj.xy(tlat(y, z), tlon(x, z))), [sx1, sy1] = toScreen(...proj.xy(tlat(y + 1, z), tlon(x + 1, z)));
-    ctx.drawImage(im, sx0 - 0.5, sy0 - 0.5, sx1 - sx0 + 1, sy1 - sy0 + 1);
+    const X0 = Math.round(sx0), Y0 = Math.round(sy0);       // neighbouring tiles share whole-pixel edges: no seams, no double blending
+    ctx.drawImage(im, X0, Y0, Math.round(sx1) - X0, Math.round(sy1) - Y0);
   }
-  ctx.filter = 'none';
+  ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+function drawTiles() {
+  if (!mapOn() || !proj) return;
+  const st = STYLES[mapCfg.style], [x0, y0, x1, y1] = windowBox(), [latS, lonW] = proj.ll(x0, y0), [latN, lonE] = proj.ll(x1, y1);
+  const z = Math.max(2, Math.min(19, Math.round(Math.log2(156543.03 * Math.cos((latS + latN) / 2 * Math.PI / 180) / view.mpp))));
+  const bounds = [latS, lonW, latN, lonE];
+  drawLayer(st, z, bounds);
+  if (mapCfg.hill) drawLayer(HILL, z, bounds, { alpha: mapCfg.style === 'sat' || mapCfg.style === 'topo' ? 0.35 : 0.5, mode: mapCfg.style === 'dark' || mapCfg.style === 'streets' ? 'overlay' : 'multiply' });
+  if (mapCfg.labels && st.labels) drawLayer({ url: st.labels, maxZ: 16 }, z, bounds);
+}
+function showMapCredit() {
+  const st = STYLES[mapCfg.style], parts = [st.credit, mapCfg.hill && mapOn() ? HILL.credit + ' (hillshade)' : null].filter(Boolean);
+  $('credit').textContent = parts.join(' · '); $('credit').style.display = parts.length ? '' : 'none';
+}
+// the menu
+{
+  const box = $('mapBox');
+  const html = () => Object.entries(STYLES).map(([k, v]) => `<label><input type="radio" name="mapstyle" value="${k}" ${mapCfg.style === k ? 'checked' : ''}> ${v.label}</label>`).join('')
+    + '<hr>'
+    + `<label class="${STYLES[mapCfg.style].labels ? '' : 'dis'}"><input type="checkbox" id="mapLabels" ${mapCfg.labels ? 'checked' : ''} ${STYLES[mapCfg.style].labels ? '' : 'disabled'}> Street and place names (minimal styles)</label>`
+    + `<label class="${mapOn() ? '' : 'dis'}"><input type="checkbox" id="mapHill" ${mapCfg.hill ? 'checked' : ''} ${mapOn() ? '' : 'disabled'}> Elevation shading (relief)</label>`
+    + '<p>Detailed streets with house numbers: pick “Streets, detailed” and zoom in.</p>';
+  const apply = () => { localStorage.setItem('rc-map2', JSON.stringify(mapCfg)); box.innerHTML = html(); showMapCredit(); draw(); };
+  box.onchange = e => {
+    if (e.target.name === 'mapstyle') mapCfg.style = e.target.value;
+    else if (e.target.id === 'mapLabels') mapCfg.labels = e.target.checked;
+    else if (e.target.id === 'mapHill') mapCfg.hill = e.target.checked;
+    apply();
+  };
+  box.innerHTML = html(); showMapCredit();
+  addEventListener('pointerdown', e => { const d = $('mapMenu'); if (d.open && !d.contains(e.target)) d.open = false; });
 }
 
 // ------------------------------------------------------------ drawing
@@ -85,7 +128,7 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0E141B'; ctx.fillRect(0, 0, W, H);
-  if (mapOn && proj) drawTiles(); else grid();
+  if (mapOn() && proj) drawTiles(); else grid();
   const win = windowBox();
   const line = (r, color, width, alpha) => {
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.globalAlpha = alpha; ctx.beginPath();
@@ -97,9 +140,9 @@ function draw() {
   for (const r of rides) {
     if (selected.has(r.key) || r.key === hot) continue;
     if (!r.box || r.box[0] > win[2] || r.box[2] < win[0] || r.box[1] > win[3] || r.box[3] < win[1]) continue;
-    line(r, mapOn ? '#E6ECF5' : '#8C97A6', mapOn ? 2 : 1.4, mapOn ? 0.8 : 0.38);
+    const st = STYLES[mapCfg.style]; line(r, st.line, st.lw, st.la);
   }
-  for (const r of rides) if (selected.has(r.key)) line(r, selected.get(r.key), 3, 1);
+  for (const r of rides) if (selected.has(r.key)) { line(r, '#000', 6, 0.45); line(r, selected.get(r.key), 3.2, 1); }     // dark casing so colours read on any map
   if (stretch && stretch.b > stretch.a) for (const r of chartRides()) {      // the marked stretch, thick, on every ride
     const { x, i } = r.data.idx; ctx.strokeStyle = r.color; ctx.lineWidth = 7; ctx.globalAlpha = 0.6; ctx.beginPath(); let pen = false;
     for (let m = 0; m < x.length; m++) {
@@ -282,8 +325,6 @@ async function choose() {
 }
 $('btnFolder').onclick = $('btnFolder2').onclick = choose;
 $('btnFit').onclick = fitAll;
-$('btnMap').onclick = () => { mapOn = !mapOn; localStorage.setItem('rc-map', mapOn ? 'on' : 'off'); $('btnMap').textContent = mapOn ? 'Map: on' : 'Map: off'; draw(); };
-$('btnMap').textContent = mapOn ? 'Map: on' : 'Map: off';
 $('fileInput').onchange = async e => { await load(fitsFromFileList(e.target.files)); };
 
 // first: what was kept from last time (no permission needed), then refresh from the folder if Chrome lets us

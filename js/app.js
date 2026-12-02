@@ -26,7 +26,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '62 · 261201_1855 (Ride Compare: stretches, resizable charts)';
+export const APP_VERSION = '63 · 261201_1901 (Ride Compare: calmer map, map menu)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
