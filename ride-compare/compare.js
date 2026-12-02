@@ -23,6 +23,19 @@ const hiddenLanes = new Set(JSON.parse(localStorage.getItem('rc-hidden') || '["r
 const yzoom = {};                                   // lane key -> [lo, hi] chosen by the user (else automatic)
 const loaded = new Map();                           // key -> samples of a ride (lanes are rebuilt when base/average change)
 const failed = new Map();                           // key -> message
+let follow = localStorage.getItem('rc-follow') !== 'off';       // the map follows the chart's crosshair
+// move the map so the crosshair's position on the base ride sits in the middle of the visible map (above the chart panel)
+function followCursor() {
+  if (!follow || cursorM == null || !proj) return;
+  const base = rides.find(r => r.key === baseKey)?.data || chartRides()[0]?.data;
+  if (!base) return;
+  const k = sampleAt(base.idx, cursorM);
+  if (k < 0 || base.series.lat[k] == null) return;
+  const [x, y] = proj.xy(base.series.lat[k], base.series.lon[k]);
+  const panel = $('charts').classList.contains('on') ? $('charts').offsetHeight + 10 : 0, visY = (H - panel) / 2;
+  view.cx = x;                                                   // screen x = W / 2
+  view.cy = y - (H / 2 - visY) * view.mpp;                       // screen y = middle of the part above the charts
+}
 function chartRides() { return [...selected].map(([k, color]) => { const r = rides.find(x => x.key === k); return r?.data ? { ...r, color } : null; }).filter(Boolean); }
 const sampleAtRide = (r, m) => sampleAt(r.data.idx, m);
 const capture = (el, id) => { try { el.setPointerCapture(id); } catch (e) { /* no such pointer */ } };
@@ -404,6 +417,8 @@ $('chBase').onchange = e => { baseKey = e.target.value; zoom = null; stretch = n
 $('chX').onchange = e => { xMode = e.target.value; zoom = null; stretch = null; refreshCharts(); };
 $('chSm').onchange = e => { avg = +e.target.value; refreshCharts(); };
 $('chReset').onclick = () => { zoom = null; for (const k of Object.keys(yzoom)) delete yzoom[k]; drawChart(); };
+$('chFollow').checked = follow;
+$('chFollow').onchange = e => { follow = e.target.checked; localStorage.setItem('rc-follow', follow ? 'on' : 'off'); };
 $('chMark').onclick = () => { markMode = !markMode; $('chMark').classList.toggle('active', markMode); $('chart').style.cursor = markMode ? 'col-resize' : ''; };
 // lanes on/off
 {
@@ -442,7 +457,7 @@ $('chMark').onclick = () => { markMode = !markMode; $('chMark').classList.toggle
     if (drag?.type === 'x') { const [a, b] = xRange(), d = (drag.px - e.clientX) / (geo.R - geo.L) * (b - a); zoom = [drag.x0 + d, drag.x1 + d]; }
     else if (drag?.type === 'y') { const dv = (py(e) - drag.y) / (drag.g.bot - drag.g.top) * (drag.rg[1] - drag.rg[0]); yzoom[drag.g.key] = [drag.rg[0] + dv, drag.rg[1] + dv]; }
     else if (drag?.type === 'mark') { const m = mOf(e); stretch = { a: Math.min(drag.anchor, m), b: Math.max(drag.anchor, m) }; draw(); }
-    cursorM = inAxis(e) ? null : mOf(e); drawChart(); draw();
+    cursorM = inAxis(e) ? null : mOf(e); followCursor(); drawChart(); draw();
   });
   c.addEventListener('pointerup', () => { if (drag?.type === 'mark') { if (stretch && stretch.b - stretch.a < 30) stretch = null; renderStretch(); drawChart(); draw(); } drag = null; });
   c.addEventListener('pointerleave', () => { if (!drag) { cursorM = null; drawChart(); draw(); } });

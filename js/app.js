@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '70 · 261201_2118 (DFA alpha1 in the FIT file and in the saved rides CSV)';
+export const APP_VERSION = '71 · 261201_2307 (Ride Compare: map follows the crosshair)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
