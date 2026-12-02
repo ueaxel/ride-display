@@ -74,6 +74,7 @@ const HILL = { url: esri('Elevation/World_Hillshade'), maxZ: 15, credit: 'Esri' 
 const mapCfg = Object.assign({ style: 'dark', labels: false, hill: false }, JSON.parse(localStorage.getItem('rc-map2') || '{}'));
 if (!STYLES[mapCfg.style]) mapCfg.style = 'dark';
 const mapOn = () => mapCfg.style !== 'none';
+let refreshMapMenu = () => {};                      // set by the menu below: redraw its choices after the address changed the settings
 const tiles = new Map();                             // url -> Image (kept: the newest 500)
 const tileImg = url => {
   let im = tiles.get(url);
@@ -133,6 +134,7 @@ function showMapCredit() {
     else if (e.target.id === 'mapHill') mapCfg.hill = e.target.checked;
     apply();
   };
+  refreshMapMenu = () => { box.innerHTML = html(); showMapCredit(); draw(); };
   box.innerHTML = html(); showMapCredit();
   addEventListener('pointerdown', e => { const d = $('mapMenu'); if (d.open && !d.contains(e.target)) d.open = false; });
 }
@@ -328,6 +330,11 @@ function saveState() {
     if (b && selected.has(baseKey)) q.set('b', b.path);
     const [lat, lon] = proj.ll(view.cx, view.cy);
     q.set('c', `${lat.toFixed(5)},${lon.toFixed(5)}`); q.set('z', view.mpp.toFixed(2));
+    const hid = [...hiddenLanes].sort().join(','), dflt = 'rmssd,rr';
+    if (hid !== dflt) q.set('l', hid || '-');                                      // lanes switched off ('-' = none)
+    if (mapCfg.style !== 'dark') q.set('m', mapCfg.style);
+    if (mapCfg.labels) q.set('ml', '1');
+    if (mapCfg.hill) q.set('mh', '1');
     if (xMode !== 'route') q.set('x', xMode);
     if (avg !== 15) q.set('a', String(avg));
     if (zoom) q.set('xz', zoom.map(v => Math.round(v)).join(','));
@@ -342,6 +349,16 @@ function restoreState() {                              // true if the address ga
   const b = rides.find(r => r.path === q.get('b')); if (b && selected.has(b.key)) baseKey = b.key;
   if (q.get('x') === 'own') { xMode = 'own'; $('chX').value = 'own'; }
   if (q.get('a') != null && [0, 5, 15, 30, 60].includes(+q.get('a'))) { avg = +q.get('a'); $('chSm').value = String(avg); }
+  if (q.has('l')) {                                                  // lanes
+    hiddenLanes.clear(); for (const k of q.get('l').split(',')) if (LANES.some(L => L.key === k)) hiddenLanes.add(k);
+    localStorage.setItem('rc-hidden', JSON.stringify([...hiddenLanes]));
+    for (const cb of document.querySelectorAll('#chLanesBox input')) cb.checked = !hiddenLanes.has(cb.dataset.k);
+  }
+  if (q.has('m') || q.has('ml') || q.has('mh')) {                    // map style and overlays
+    if (STYLES[q.get('m')]) mapCfg.style = q.get('m');
+    mapCfg.labels = q.get('ml') === '1'; mapCfg.hill = q.get('mh') === '1';
+    localStorage.setItem('rc-map2', JSON.stringify(mapCfg)); refreshMapMenu();
+  }
   const nums = k => (q.get(k) || '').split(',').map(Number).filter(Number.isFinite);
   if (nums('xz').length === 2) zoom = nums('xz');
   if (nums('st').length === 2) stretch = { a: nums('st')[0], b: nums('st')[1] };
