@@ -19,6 +19,7 @@ import { RawLog } from './rawlog.js';
 import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
 import { alignStraps, strapStats, pairsCsv, compareHr } from './strapcompare.js';
 import { watchHr } from './watchfit.js';
+import { RrDedupe } from './rrdedupe.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -28,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '68 · 261201_1957 (Compare the straps with a watch recording)';
+export const APP_VERSION = '69 · 261201_2037 (Fix: repeated R-R intervals from a strap)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -53,6 +54,7 @@ const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr
   alpha1: null, alpha1Art: 0, alpha1Ok: false, tRr: 0, rrPending: [], ecg: [], ecgFs: 130, tEcg: 0, ecgEnd: 0,
   b: { hr: null, tHr: 0, contact: null, tRr: 0, alpha1: null, alpha1Art: 0, alpha1Ok: false, tAlpha: 0, rrPending: [] } };   // b = the second strap
 const dfaB = new RollingDfa();
+const ddA = new RrDedupe(), ddB = new RrDedupe();   // repeated R-R intervals (a strap that re-sends the latest interval) are not new beats
 const beats = { a: [], b: [] };
 const hrLog = { a: [], b: [] };               // heart rate of each strap with its arrival time (to compare with a watch)
 let watchData = null;                         // a loaded watch recording: { name, samples, hasHrv }               // every beat of both straps with its arrival time, for the strap comparison
@@ -75,7 +77,7 @@ function newRide() {
     routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
   dfa.reset(); live.alpha1 = null; live.rrPending = [];
-  dfaB.reset(); Object.assign(live.b, { alpha1: null, rrPending: [] }); beats.a.length = 0; beats.b.length = 0; hrLog.a.length = 0; hrLog.b.length = 0;
+  dfaB.reset(); ddA.reset(); ddB.reset(); Object.assign(live.b, { alpha1: null, rrPending: [] }); beats.a.length = 0; beats.b.length = 0; hrLog.a.length = 0; hrLog.b.length = 0;
   outPower = new OutdoorPower(rider);
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
@@ -1049,8 +1051,10 @@ const onHrData = d => {
   live.hr = d.hr; live.tHr = Date.now();
   raw.add({ hr: d.hr });
   hrLog.a.push({ t: live.tHr, hr: d.hr }); if (hrLog.a.length > BEAT_CAP) hrLog.a.shift();
+  const nowA = Date.now();
   for (const rr of d.rr || []) {
-    raw.add({ rr_s: rr });
+    raw.add({ rr_s: rr });                                 // the raw recording keeps what the strap sent
+    if (!ddA.accept(rr, nowA)) continue;                   // a repeat of the previous interval: not a new beat
     dfa.add(rr, live.tRr = (live.tRr || 0) + rr);          // beat clock: sum of the R-R intervals
     beats.a.push({ at: Date.now(), rr }); if (beats.a.length > BEAT_CAP) beats.a.shift();
     live.rrPending.push(rr); if (live.rrPending.length > 30) live.rrPending.shift();
@@ -1065,8 +1069,10 @@ const onHr2Data = d => {
   b.hr = d.hr; b.tHr = Date.now();
   raw.add({ hr_b: d.hr });
   hrLog.b.push({ t: b.tHr, hr: d.hr }); if (hrLog.b.length > BEAT_CAP) hrLog.b.shift();
+  const nowB = Date.now();
   for (const rr of d.rr || []) {
     raw.add({ rr_b_s: rr });
+    if (!ddB.accept(rr, nowB)) continue;
     dfaB.add(rr, b.tRr = (b.tRr || 0) + rr);
     b.rrPending.push(rr); if (b.rrPending.length > 30) b.rrPending.shift();
     beats.b.push({ at: Date.now(), rr }); if (beats.b.length > BEAT_CAP) beats.b.shift();
@@ -1109,7 +1115,11 @@ function renderAlpha() {
 // Two straps at once: pair the beats, show the differences
 let strapTimer = null, strapCache = null;
 // the beats / heart rates of a strap: this visit's, or (after a reload) from the raw recording if it was on
-const beatList = w => beats[w].length ? beats[w] : raw.series(w === 'a' ? 'rr_s' : 'rr_b_s').map(p => ({ at: p.at, rr: p.v }));
+const beatList = w => {
+  if (beats[w].length) return beats[w];
+  const dd = new RrDedupe();                                // from the raw recording: drop the repeats the strap sent
+  return raw.series(w === 'a' ? 'rr_s' : 'rr_b_s').filter(p => dd.accept(p.v, p.at)).map(p => ({ at: p.at, rr: p.v }));
+};
 const hrList = w => hrLog[w].length ? hrLog[w] : raw.series(w === 'a' ? 'hr' : 'hr_b').map(p => ({ t: p.at, hr: p.v }));
 function strapResult(win) {
   const A = beatList('a'), B = beatList('b');
@@ -1152,6 +1162,7 @@ function showStraps() {
     $('stTab').innerHTML = `<tr><th></th><th>A ${esc(nameA)}</th><th>B ${esc(nameB)}</th></tr>
       <tr><td>Heart rate</td><td>${cell(fresh(live.hr, live.tHr) ? live.hr : null)}</td><td>${cell(fresh(live.b.hr, live.b.tHr) ? live.b.hr : null)}</td></tr>
       <tr><td>Beats received</td><td>${a.length}</td><td>${b.length}</td></tr>
+      <tr><td>Repeated intervals ignored</td><td>${ddA.dropped}</td><td>${ddB.dropped}</td></tr>
       <tr><td>DFA α1</td><td>${cell(alphaFresh() ? live.alpha1 : null, 2)}</td><td>${cell(live.b.alpha1 != null && now - live.b.tAlpha < 8000 ? live.b.alpha1 : null, 2)}</td></tr>
       <tr><td>Artifacts in the α1 window</td><td>${cell(alphaFresh() ? live.alpha1Art * 100 : null, 1, ' %')}</td><td>${cell(live.b.alpha1 != null ? live.b.alpha1Art * 100 : null, 1, ' %')}</td></tr>`;
     drawWatch();
