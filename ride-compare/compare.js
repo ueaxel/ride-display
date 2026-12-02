@@ -208,6 +208,20 @@ function renderPick() {
   p.style.display = 'block';
 }
 const hidePick = () => { pickKeys = null; renderPick(); };
+// drag the pick list by its header
+{
+  const p = $('pick'); let d = null;
+  p.addEventListener('pointerdown', e => {
+    const h = e.target.closest('#pickHead'); if (!h || e.target.closest('button')) return;
+    d = { x: e.clientX - p.offsetLeft, y: e.clientY - p.offsetTop }; p.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  p.addEventListener('pointermove', e => {
+    if (!d) return;
+    p.style.left = Math.max(0, Math.min(W - 60, e.clientX - d.x)) + 'px'; p.style.top = Math.max(0, Math.min(H - 40, e.clientY - d.y)) + 'px';
+  });
+  const end = () => { d = null; };
+  p.addEventListener('pointerup', end); p.addEventListener('pointercancel', end);
+}
 addEventListener('keydown', e => { if (e.key === 'Escape') hidePick(); });
 $('pick').addEventListener('click', e => {
   if (e.target.closest('#pickClose')) return hidePick();
