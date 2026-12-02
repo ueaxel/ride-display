@@ -116,6 +116,35 @@ export function allBox(rides) {
   return b;
 }
 
+// ---- reading a file: .fit, or .fit.gz (Strava's archive keeps your original uploads gzipped) -------
+export async function readFitBuffer(file) {
+  let buf = await file.arrayBuffer();
+  const b = new Uint8Array(buf);
+  if (b[0] === 0x1f && b[1] === 0x8b) {                                  // gzip magic bytes
+    const unzipped = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+    buf = await new Response(unzipped).arrayBuffer();
+  }
+  return buf;
+}
+const FIT_NAME = /\.fit(\.gz)?$/i;
+
+// ---- the same ride in two places (Garmin export and Strava export, watch folder and export) -------------------
+// Two summaries are one ride when they start within 90 s of each other and cover the same distance (3 %, at least
+// 0.3 km). The one with more recorded information is kept (heartbeat intervals, power, heart rate, position); the other
+// file is listed in `alsoIn` of the kept one. Returns { rides (newest first), dupes: number removed }.
+export function dedupeRides(list) {
+  const score = r => (r.has?.hrv ? 8 : 0) + (r.has?.power ? 4 : 0) + (r.has?.hr ? 2 : 0) + (r.has?.gps ? 1 : 0) + Math.min(0.5, (r.track?.length || 0) / 1e4);
+  const keep = []; let dupes = 0;
+  for (const r of [...list].sort((a, b) => a.start - b.start)) {
+    const m = keep.slice(-6).find(k => Math.abs(k.start - r.start) <= 90000 && Math.abs(k.km - r.km) <= Math.max(0.3, 0.03 * Math.max(k.km, r.km)));
+    if (!m) { keep.push(r); continue; }
+    dupes++;
+    if (score(r) > score(m)) { r.alsoIn = [...(m.alsoIn || []), m.path]; keep[keep.indexOf(m)] = r; }
+    else m.alsoIn = [...(m.alsoIn || []), r.path];
+  }
+  return { rides: keep.sort((a, b) => b.start - a.start), dupes };
+}
+
 // ---- folder scan + cache (IndexedDB 'ride-compare') ----------------------
 function db() {
   return new Promise((resolve, reject) => {
@@ -142,12 +171,12 @@ async function putRides(list, removeKeys = []) {
   });
 }
 
-// every .fit in a folder and its subfolders (up to 3 deep; hidden and _ folders skipped)
+// every .fit (and .fit.gz) in a folder and its subfolders (up to 3 deep; hidden and _ folders skipped)
 // -> [{ path, size, modified, file() }]
 export async function findFits(dir, prefix = '', depth = 0, out = []) {
   for await (const e of dir.values()) {
     if (e.name.startsWith('.') || e.name.startsWith('_')) continue;
-    if (e.kind === 'file' && /\.fit$/i.test(e.name)) {
+    if (e.kind === 'file' && FIT_NAME.test(e.name)) {
       const f = await e.getFile();
       out.push({ path: prefix + e.name, size: f.size, modified: f.lastModified, file: async () => f });
     } else if (e.kind === 'directory' && depth < 3) await findFits(e, `${prefix}${e.name}/`, depth + 1, out);
@@ -156,7 +185,7 @@ export async function findFits(dir, prefix = '', depth = 0, out = []) {
 }
 // the same from a <input type=file webkitdirectory> (browsers without the folder picker)
 export function fitsFromFileList(files) {
-  return [...files].filter(f => /\.fit$/i.test(f.name) && !(f.webkitRelativePath || '').split('/').some(p => p.startsWith('.') || p.startsWith('_')))
+  return [...files].filter(f => FIT_NAME.test(f.name) && !(f.webkitRelativePath || '').split('/').some(p => p.startsWith('.') || p.startsWith('_')))
     .map(f => ({ path: f.webkitRelativePath || f.name, size: f.size, modified: f.lastModified, file: async () => f }));
 }
 
@@ -164,19 +193,21 @@ export function fitsFromFileList(files) {
 // found, newest first. Rides that are no longer in the folder are forgotten.
 export async function scan(entries, onProgress = () => {}) {
   const old = new Map((await cachedRides()).map(r => [r.key, r]));
-  const rides = [], fresh = [], seen = new Set();
+  const rides = [], fresh = [], seen = new Set(), bad = [];
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i], key = `${e.path}|${e.size}|${e.modified}`;
     seen.add(key);
     onProgress(i + 1, entries.length);
     if (old.has(key)) { rides.push(old.get(key)); continue; }
     try {
-      const s = summarizeFit(await (await e.file()).arrayBuffer(), e.path.split('/').pop());
+      const s = summarizeFit(await readFitBuffer(await e.file()), e.path.split('/').pop().replace(/\.gz$/i, ''));
       const r = { ...s, key, path: e.path, folder: e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '' };
       rides.push(r); fresh.push(r);
       if (fresh.length % 25 === 0) await putRides(fresh.splice(0));
-    } catch (err) { /* not a ride (settings, monitoring, damaged): skipped */ }
+    } catch (err) { bad.push(e.path); }                      // not a ride (settings, monitoring) or damaged: skipped, counted
   }
   await putRides(fresh, [...old.keys()].filter(k => !seen.has(k)));
-  return rides.sort((a, b) => b.start - a.start);
+  const out = rides.sort((a, b) => b.start - a.start);
+  out.bad = bad;                                          // paths that could not be read
+  return out;
 }

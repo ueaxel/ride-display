@@ -3,7 +3,7 @@
 import { loadSeries, makeRoute, prepareRide, sampleAt, snapToRoute, stretchStats, hrPowerPoints, LANES } from '../js/ridedata.js';
 import { drawLanes, visibleLanes } from '../js/ridecharts.js';
 import { poincare, alphaVsPower, crossing } from '../js/ridedata.js';
-import { stamp, projection, prepare, ridesInWindow, ridesAt, allBox, scan, findFits, fitsFromFileList, cachedRides, saveMisc, loadMisc } from '../js/ridelib.js';
+import { stamp, projection, prepare, ridesInWindow, ridesAt, allBox, scan, findFits, fitsFromFileList, readFitBuffer, dedupeRides, cachedRides, saveMisc, loadMisc } from '../js/ridelib.js';
 
 const $ = id => document.getElementById(id);
 const cv = $('map'), ctx = cv.getContext('2d');
@@ -199,7 +199,7 @@ function rowHtml(r) {
   const col = selected.get(r.key);
   return `<div class="row${col ? ' sel' : ''}${r.key === hot ? ' hot' : ''}" data-k="${esc(r.key)}">
     <span class="dot" style="${col ? `background:${col}` : ''}"></span><span class="when">${stamp(r.start, r.tz)}</span>
-    <span class="nm" title="${esc(r.path)}">${esc(r.name)}</span><span class="tag">${r.indoor ? 'indoor' : ''}</span><span class="km">${r.km.toFixed(1)} km</span></div>`;
+    <span class="nm" title="${esc(r.path)}${r.alsoIn ? esc(`\nalso in: ${r.alsoIn.join(', ')}`) : ''}">${esc(r.name)}</span><span class="tag">${r.indoor ? 'indoor' : ''}</span><span class="km">${r.km.toFixed(1)} km</span></div>`;
 }
 let listed = [];
 function updateList() {
@@ -367,8 +367,10 @@ function restoreState() {                              // true if the address ga
   if (c.length === 2 && z > 0 && proj) { [view.cx, view.cy] = proj.xy(c[0], c[1]); view.mpp = clampMpp(z); usedView = true; draw(); updateList(); }
   return usedView;
 }
+let dupeCount = 0;
 function setRides(list) {
-  rides = list;
+  const d = dedupeRides(list); dupeCount = d.dupes;        // the same ride found twice (two exports, watch folder and export): one is kept
+  rides = d.rides;
   const all = rides.filter(r => r.track?.length);
   if (all.length) {
     const lat0 = all.reduce((s, r) => s + r.track[0][0], 0) / all.length, lon0 = all.reduce((s, r) => s + r.track[0][1], 0) / all.length;
@@ -385,7 +387,9 @@ async function load(entries) {
   status('Reading rides…');
   const list = await scan(entries, (i, n) => status(`Reading ${i} of ${n}…`));
   setRides(list);
-  status(`${rides.length} rides with a route${list.length > rides.length ? ` · ${list.length - rides.length} without GPS (not shown)` : ''}`);
+  const noGps = list.length - dupeCount - rides.length;
+  status(`${rides.length} rides with a route${noGps > 0 ? ` · ${noGps} without GPS (not shown)` : ''}${dupeCount ? ` · ${dupeCount} duplicate${dupeCount > 1 ? 's' : ''} ignored` : ''}${list.bad?.length ? ` · ${list.bad.length} file${list.bad.length > 1 ? 's' : ''} not readable` : ''}`);
+  if (list.bad?.length) console.warn('Ride Compare: not readable', list.bad);
 }
 async function choose() {
   try {
@@ -411,7 +415,7 @@ $('fileInput').onchange = async e => { await load(fitsFromFileList(e.target.file
   else if (h) { $('btnFolder').textContent = `Refresh “${h.name}”`; $('btnFolder').onclick = async () => { try { if (await h.requestPermission({ mode: 'read' }) === 'granted') { dir = h; await load(await findFits(h)); } else choose(); } catch (e) { choose(); } }; }
 })();
 addEventListener('resize', resize);
-window.__rideCompare = { saveState, refreshCharts, setStretch: (a, b) => { stretch = { a, b }; renderStretch(); drawChart(); draw(); }, getStretch: () => stretch, loaded, files, get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
+window.__rideCompare = { load, saveState, refreshCharts, setStretch: (a, b) => { stretch = { a, b }; renderStretch(); drawChart(); draw(); }, getStretch: () => stretch, loaded, files, get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
 
 
 // ------------------------------------------------------------ step 2: stacked charts of the selected rides
@@ -421,7 +425,7 @@ async function getSeries(r) {
   if (loaded.has(r.key)) return loaded.get(r.key);
   const get = files.get(r.path);
   if (!get) throw new Error('allow the folder to load this ride');
-  const s = loadSeries(await (await get()).arrayBuffer());
+  const s = loadSeries(await readFitBuffer(await get()));
   loaded.set(r.key, s);
   return s;
 }

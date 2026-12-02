@@ -1,7 +1,8 @@
 // node tests/check_ridelib.mjs: Ride Compare library (summary of a .fit, yymmdd_hhmm,
 // rides in the map window, which ride a click hits).
 import { buildFit } from '../js/fitwriter.js';
-import { summarizeFit, thin, stamp, projection, prepare, ridesInWindow, ridesAt, allBox } from '../js/ridelib.js';
+import { gzipSync } from 'zlib';
+import { readFitBuffer, dedupeRides, summarizeFit, thin, stamp, projection, prepare, ridesInWindow, ridesAt, allBox } from '../js/ridelib.js';
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
 
@@ -56,4 +57,28 @@ check('click on B only', ridesAt(rides, ...proj.xy(53.35, -6.17), 30).map(h => h
 const b = allBox(rides);
 check('box around all rides', b[0] < b[2] && b[1] < b[3], true);
 
+// ---- .fit.gz (Strava's archive): read through gzip, summary identical to the plain file
+{
+  const plain = ride({ rr: true }), fileLike = (name, buf) => ({ name, arrayBuffer: async () => buf });
+  const gz = gzipSync(Buffer.from(plain)), gzBuf = gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.length);
+  const a = summarizeFit(await readFitBuffer(fileLike('1.fit.gz', gzBuf)), '1.fit'), b = summarizeFit(await readFitBuffer(fileLike('1.fit', plain)), '1.fit');
+  check('gzip file reads the same as the plain .fit', [a.start, a.km, a.has, a.track.length], [b.start, b.km, b.has, b.track.length]);
+  check('a plain file passes through untouched', (await readFitBuffer(fileLike('x.fit', plain))).byteLength, plain.byteLength);
+  let err2 = null; try { await readFitBuffer(fileLike('bad.fit.gz', Uint8Array.from([0x1f, 0x8b, 1, 2, 3]).buffer)); } catch (e) { err2 = e.name; } check('a damaged gzip is an error (the file is skipped)', typeof err2, 'string');
+}
+// ---- the same ride from two places
+{
+  const mk = (path, start, km, has, n = 100) => ({ path, key: path, start, km, has, track: new Array(n).fill([53.3, -6.2]) });
+  const t0 = Date.UTC(2026, 10, 30, 7, 45);
+  const garmin = mk('garmin-export/1.fit', t0, 42.0, { gps: true, hr: true, power: true, hrv: true });
+  const strava = mk('strava-export/987.fit', t0 + 20000, 42.1, { gps: true, hr: true, power: false, hrv: false });   // 20 s later start, same ride
+  const other = mk('watch/2.fit', t0 + 3600e3, 42.0, { gps: true, hr: true });                                          // an hour later: another ride
+  const shortOne = mk('watch/3.fit', t0, 5.0, { gps: true });                                                           // same start, very different distance
+  const d = dedupeRides([strava, other, garmin, shortOne]);
+  check('duplicates removed, the richer file is kept', [d.dupes, d.rides.map(r => r.path)], [1, ['watch/2.fit', 'garmin-export/1.fit', 'watch/3.fit']]);
+  check('the other copy is noted', d.rides.find(r => r.path === 'garmin-export/1.fit').alsoIn, ['strava-export/987.fit']);
+  check('nothing to remove', dedupeRides([garmin, other]).dupes, 0);
+  const third = mk('watch/1.fit', t0 + 5000, 42.0, { gps: true, hr: true, power: true, hrv: true, extra: 1 });
+  check('three copies of one ride', [dedupeRides([strava, garmin, third]).dupes, dedupeRides([strava, garmin, third]).rides.length], [2, 1]);
+}
 process.exit(fails ? 1 : 0);
