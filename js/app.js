@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '74 · 261202_0033 (Ride Compare: .fit.gz files and duplicate rides)';
+export const APP_VERSION = '75 · 261202_0043 (Ride Compare: Strava .gpx rides, untick from the plot legend)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));

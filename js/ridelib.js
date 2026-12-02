@@ -2,7 +2,7 @@
 // once and kept in the browser) and the map maths (which rides are in the
 // window, which ride a click hit). The page is ride-compare/index.html.
 // See app-guide: ride-compare/Plan_*.md.
-import { readFit } from './reference.js';
+import { readFit, readGpx } from './reference.js';
 
 const FIT_EPOCH = 631065600;           // 1989-12-31 in Unix seconds
 
@@ -35,6 +35,25 @@ export function summarizeFit(buffer, name = '') {
     has, track: thin(pts),
   };
 }
+
+// ---- one .gpx (Strava's archive keeps rides that did not come from a Garmin as GPX: time, position, elevation) ----
+// Same summary shape as a .fit; `sport` is the track's <type> (cycling, running, walking ...)
+const R_EARTH = 6371000;
+export const haversine = (a, b) => { const r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r, h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2; return 2 * R_EARTH * Math.asin(Math.sqrt(h)); };
+export function summarizeGpx(text, name = '') {
+  const g = readGpx(text), pts = g.pts;
+  const t0 = pts.find(p => p.time != null)?.time, t1 = [...pts].reverse().find(p => p.time != null)?.time;
+  if (t0 == null) throw new Error('This .gpx has no times (a route, not a ride).');
+  let dist = 0; for (let i = 1; i < pts.length; i++) dist += haversine([pts[i - 1].lat, pts[i - 1].lon], [pts[i].lat, pts[i].lon]);
+  const sport = (text.match(/<trk>[\s\S]*?<type>([^<]*)<\/type>/i) || [])[1]?.trim().toLowerCase() || null;
+  return {
+    name: (g.name || name).replace(/\.gpx(\.gz)?$/i, ''), start: t0 * 1000, tz: null, km: dist / 1000, minutes: Math.round(((t1 ?? t0) - t0) / 60),
+    indoor: false, sport, has: { gps: true, hr: pts.some(p => p.hr != null), power: pts.some(p => p.power != null), cadence: pts.some(p => p.cad != null), hrv: false },
+    track: thin(pts.map(p => [p.lat, p.lon])),
+  };
+}
+const isCycling = sport => !sport || /cycl|ride|bik/.test(sport);       // walks, runs and hikes in a Strava archive are not rides
+export const onlyRides = list => ({ rides: list.filter(r => isCycling(r.sport)), other: list.filter(r => !isCycling(r.sport)).length });
 
 // keep a point only when it is >= minM metres from the last kept one, then at most maxN points
 export function thin(pts, minM = 8, maxN = 2500) {
@@ -126,7 +145,7 @@ export async function readFitBuffer(file) {
   }
   return buf;
 }
-const FIT_NAME = /\.fit(\.gz)?$/i;
+const FIT_NAME = /\.(fit|gpx)(\.gz)?$/i;          // files this page reads: .fit and .gpx, each also gzipped
 
 // ---- the same ride in two places (Garmin export and Strava export, watch folder and export) -------------------
 // Two summaries are one ride when they start within 90 s of each other and cover the same distance (3 %, at least
@@ -171,7 +190,7 @@ async function putRides(list, removeKeys = []) {
   });
 }
 
-// every .fit (and .fit.gz) in a folder and its subfolders (up to 3 deep; hidden and _ folders skipped)
+// every .fit and .gpx (also gzipped) in a folder and its subfolders (up to 3 deep; hidden and _ folders skipped)
 // -> [{ path, size, modified, file() }]
 export async function findFits(dir, prefix = '', depth = 0, out = []) {
   for await (const e of dir.values()) {
@@ -200,7 +219,8 @@ export async function scan(entries, onProgress = () => {}) {
     onProgress(i + 1, entries.length);
     if (old.has(key)) { rides.push(old.get(key)); continue; }
     try {
-      const s = summarizeFit(await readFitBuffer(await e.file()), e.path.split('/').pop().replace(/\.gz$/i, ''));
+      const base = e.path.split('/').pop().replace(/\.gz$/i, ''), buf = await readFitBuffer(await e.file());
+      const s = /\.gpx$/i.test(base) ? summarizeGpx(new TextDecoder().decode(buf), base) : summarizeFit(buf, base);
       const r = { ...s, key, path: e.path, folder: e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '' };
       rides.push(r); fresh.push(r);
       if (fresh.length % 25 === 0) await putRides(fresh.splice(0));

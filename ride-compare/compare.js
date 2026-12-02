@@ -1,9 +1,9 @@
 // Ride Compare, step 1: library + map. All rides as thin grey lines; the rides
 // inside the map window listed top left (yymmdd_hhmm); click a line or a row to select.
-import { loadSeries, makeRoute, prepareRide, sampleAt, snapToRoute, stretchStats, hrPowerPoints, LANES } from '../js/ridedata.js';
+import { loadSeries, loadSeriesGpx, makeRoute, prepareRide, sampleAt, snapToRoute, stretchStats, hrPowerPoints, LANES } from '../js/ridedata.js';
 import { drawLanes, visibleLanes } from '../js/ridecharts.js';
 import { poincare, alphaVsPower, crossing } from '../js/ridedata.js';
-import { stamp, projection, prepare, ridesInWindow, ridesAt, allBox, scan, findFits, fitsFromFileList, readFitBuffer, dedupeRides, cachedRides, saveMisc, loadMisc } from '../js/ridelib.js';
+import { stamp, projection, prepare, ridesInWindow, ridesAt, allBox, scan, findFits, fitsFromFileList, readFitBuffer, dedupeRides, onlyRides, cachedRides, saveMisc, loadMisc } from '../js/ridelib.js';
 
 const $ = id => document.getElementById(id);
 const cv = $('map'), ctx = cv.getContext('2d');
@@ -367,9 +367,10 @@ function restoreState() {                              // true if the address ga
   if (c.length === 2 && z > 0 && proj) { [view.cx, view.cy] = proj.xy(c[0], c[1]); view.mpp = clampMpp(z); usedView = true; draw(); updateList(); }
   return usedView;
 }
-let dupeCount = 0;
+let dupeCount = 0, otherSport = 0;
 function setRides(list) {
-  const d = dedupeRides(list); dupeCount = d.dupes;        // the same ride found twice (two exports, watch folder and export): one is kept
+  const o = onlyRides(list); otherSport = o.other;                  // runs, walks and hikes in a Strava archive are not rides
+  const d = dedupeRides(o.rides); dupeCount = d.dupes;        // the same ride found twice (two exports, watch folder and export): one is kept
   rides = d.rides;
   const all = rides.filter(r => r.track?.length);
   if (all.length) {
@@ -387,8 +388,8 @@ async function load(entries) {
   status('Reading rides…');
   const list = await scan(entries, (i, n) => status(`Reading ${i} of ${n}…`));
   setRides(list);
-  const noGps = list.length - dupeCount - rides.length;
-  status(`${rides.length} rides with a route${noGps > 0 ? ` · ${noGps} without GPS (not shown)` : ''}${dupeCount ? ` · ${dupeCount} duplicate${dupeCount > 1 ? 's' : ''} ignored` : ''}${list.bad?.length ? ` · ${list.bad.length} file${list.bad.length > 1 ? 's' : ''} not readable` : ''}`);
+  const noGps = list.length - otherSport - dupeCount - rides.length;
+  status(`${rides.length} rides with a route${noGps > 0 ? ` · ${noGps} without GPS (not shown)` : ''}${dupeCount ? ` · ${dupeCount} duplicate${dupeCount > 1 ? 's' : ''} ignored` : ''}${otherSport ? ` · ${otherSport} runs, walks etc. skipped` : ''}${list.bad?.length ? ` · ${list.bad.length} file${list.bad.length > 1 ? 's' : ''} not readable` : ''}`);
   if (list.bad?.length) console.warn('Ride Compare: not readable', list.bad);
 }
 async function choose() {
@@ -425,7 +426,8 @@ async function getSeries(r) {
   if (loaded.has(r.key)) return loaded.get(r.key);
   const get = files.get(r.path);
   if (!get) throw new Error('allow the folder to load this ride');
-  const s = loadSeries(await readFitBuffer(await get()));
+  const buf = await readFitBuffer(await get());
+  const s = /\.gpx(\.gz)?$/i.test(r.path) ? loadSeriesGpx(new TextDecoder().decode(buf)) : loadSeries(buf);
   loaded.set(r.key, s);
   return s;
 }
@@ -471,7 +473,7 @@ function drawChart() {
   const rs = chartRides(); if (!rs.length) return;
   const [x0, x1] = xRange();
   geo = drawLanes($('chart'), rs, { x0, x1, cursor: cursorM, stretch, hidden: hiddenLanes, yzoom });
-  $('chLeg').innerHTML = rs.map(r => `<span><i style="background:${r.color}"></i>${stamp(r.start, r.tz)}${r.key === baseKey ? ' (base)' : ''}</span>`).join('');
+  $('chLeg').innerHTML = rs.map(r => `<span class="lg" data-k="${esc(r.key)}" title="Click to take this ride off the plot"><i style="background:${r.color}"></i>${stamp(r.start, r.tz)}${r.key === baseKey ? ' (base)' : ''}<b>×</b></span>`).join('');
 }
 $('chBase').onchange = e => { baseKey = e.target.value; zoom = null; stretch = null; refreshCharts(); };
 $('chX').onchange = e => { xMode = e.target.value; zoom = null; stretch = null; refreshCharts(); };
@@ -617,3 +619,7 @@ function renderBeat() {
   miniPlot($('bePoin'), sets, { title: 'Poincaré: interval n+1 against n (ms)', square: true, empty: 'no beats here' });
   miniPlot($('beAlpha'), alphas, { title: 'α1 against power (W, 20 W bins)', y: [0, 1.5], hlines: [[0.75, '#4AE858'], [0.5, '#E8524A']], empty: 'needs power and α1 (about 90 beats)' });
 }
+
+// untick a ride from the plot legend (also rides outside the map window, which the list top left does not show)
+$('chLeg').addEventListener('click', e => { const el = e.target.closest('.lg'); const r = el && byKey(el.dataset.k); if (r) setMany([r], false); });
+$('chClear').onclick = () => setMany([...selected.keys()].map(byKey).filter(Boolean), false);
