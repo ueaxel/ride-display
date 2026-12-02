@@ -16,8 +16,8 @@ export function ticks(lo, hi, want = 3) {
 }
 
 // Which lanes to show: those that have values in at least one ride (gap only with 2+ rides)
-export function visibleLanes(rides) {
-  return LANES.filter(L => rides.some(r => r.data.has[L.key]) && (L.key !== 'gap' || rides.length > 1));
+export function visibleLanes(rides, hidden = null) {
+  return LANES.filter(L => rides.some(r => r.data.has[L.key]) && (L.key !== 'gap' || rides.length > 1) && !(hidden && hidden.has(L.key)));
 }
 
 // range of a lane's values inside [x0, x1] over all rides
@@ -40,8 +40,8 @@ function range(lane, rides, x0, x1) {
 
 // rides: [{ color, name, data }], view: { x0, x1 } metres, cursor: metres or null
 // returns the geometry the page needs for the pointer: { L, R, X(m), mOf(px) }
-export function drawLanes(canvas, rides, { x0, x1, cursor = null, km = true } = {}) {
-  const ctx = fit(canvas), lanes = visibleLanes(rides);
+export function drawLanes(canvas, rides, { x0, x1, cursor = null, stretch = null, hidden = null, yzoom = {} } = {}) {
+  const ctx = fit(canvas), lanes = visibleLanes(rides, hidden);
   const geo = { L: PAD.L, R: ctx.w - PAD.R, lanes: [] };
   geo.X = m => geo.L + (geo.R - geo.L) * (m - x0) / (x1 - x0);
   geo.mOf = px => x0 + (px - geo.L) / (geo.R - geo.L) * (x1 - x0);
@@ -49,7 +49,7 @@ export function drawLanes(canvas, rides, { x0, x1, cursor = null, km = true } = 
   const laneH = (ctx.h - PAD.T - PAD.B) / lanes.length;
   ctx.lineJoin = 'round';
   lanes.forEach((lane, li) => {
-    const top = PAD.T + li * laneH, bot = top + laneH - 4, rg = range(lane, rides, x0, x1) || [0, 1];
+    const top = PAD.T + li * laneH, bot = top + laneH - 4, rg = yzoom[lane.key] || range(lane, rides, x0, x1) || [0, 1];
     const Y = v => bot - (bot - top) * (v - rg[0]) / (rg[1] - rg[0] || 1);
     geo.lanes.push({ key: lane.key, top, bot, Y, rg });
     ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(geo.L, top, geo.R - geo.L, bot - top);
@@ -78,6 +78,15 @@ export function drawLanes(canvas, rides, { x0, x1, cursor = null, km = true } = 
     }
     ctx.restore();
   });
+  // the marked stretch: shaded across all lanes
+  if (stretch) {
+    const a = Math.max(geo.L, geo.X(stretch.a)), b = Math.min(geo.R, geo.X(stretch.b));
+    if (b > a) {
+      ctx.fillStyle = 'rgba(85,214,194,.13)'; ctx.fillRect(a, PAD.T, b - a, ctx.h - PAD.T - PAD.B);
+      ctx.strokeStyle = 'rgba(85,214,194,.8)'; ctx.lineWidth = 1;
+      for (const px of [geo.X(stretch.a), geo.X(stretch.b)]) if (px >= geo.L && px <= geo.R) { ctx.beginPath(); ctx.moveTo(px, PAD.T); ctx.lineTo(px, ctx.h - PAD.B); ctx.stroke(); }
+    }
+  }
   // x axis: km along the base route
   const span = x1 - x0, ax = PAD.T + lanes.length * laneH;
   ctx.fillStyle = C.muted; ctx.font = '11px system-ui'; ctx.textAlign = 'center';

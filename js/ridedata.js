@@ -136,3 +136,54 @@ export function prepareRide(series, base, route, proj, { win = 15, isBase = fals
   for (const v of xs) if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; }
   return { series, xs, idx: onAxis(xs), lanes, has, matchedKm: hi > lo ? (hi - lo) / 1000 : 0 };
 }
+
+// ---- step 3: stretches ---------------------------------------------------------
+// the position (metres of the base's own distance) of the point of the route nearest to (px, py), and how far off it is
+export function snapToRoute(route, px, py) {
+  let best = null;
+  for (let i = 0; i + 1 < route.x.length; i++) {
+    const ax = route.x[i], ay = route.y[i], vx = route.x[i + 1] - ax, vy = route.y[i + 1] - ay, L2 = vx * vx + vy * vy;
+    const f = L2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / L2)) : 0;
+    const off = Math.hypot(px - (ax + f * vx), py - (ay + f * vy));
+    if (!best || off < best.off) best = { off, d: route.d[i] + f * (route.d[i + 1] - route.d[i]) };
+  }
+  return best;
+}
+
+// Numbers for one ride over the stretch [a, b] (metres along the x axis). Uses the recorder's
+// own (unsmoothed) values. Heart-rate drift = average heart rate of the second half of the
+// stretch (by time) minus that of the first half; "decoupling" = how much power per heartbeat
+// changed between the halves (%), the usual aerobic-drift measure. null where there is no data.
+export function stretchStats(data, a, b) {
+  const S = data.series, ks = [];
+  for (let m = 0; m < data.idx.x.length; m++) if (data.idx.x[m] >= a && data.idx.x[m] <= b) ks.push(data.idx.i[m]);
+  if (ks.length < 2) return null;
+  const mean = (arr, f) => { let s = 0, n = 0; for (const k of arr) { const v = f(k); if (v != null) { s += v; n++; } } return n ? s / n : null; };
+  const t0 = S.t[ks[0]], t1 = S.t[ks[ks.length - 1]], mid = (t0 + t1) / 2;
+  const h1 = ks.filter(k => S.t[k] <= mid), h2 = ks.filter(k => S.t[k] > mid);
+  const pw = k => S.power[k], hr = k => S.hr[k] > 0 ? S.hr[k] : null;
+  let work = 0, hasP = false;
+  for (let j = 1; j < ks.length; j++) { const p = S.power[ks[j]]; if (p != null) { hasP = true; work += p * Math.max(0, Math.min(5, S.t[ks[j]] - S.t[ks[j - 1]])); } }
+  const P1 = mean(h1, pw), P2 = mean(h2, pw), H1 = mean(h1, hr), H2 = mean(h2, hr);
+  const maxHr = ks.reduce((m, k) => Math.max(m, hr(k) ?? 0), 0);
+  const dist = S.dist[ks[ks.length - 1]] - S.dist[ks[0]];
+  const avgP = mean(ks, pw);
+  return {
+    seconds: t1 - t0, km: dist / 1000, avgSpeed: t1 > t0 ? dist / (t1 - t0) * 3.6 : null,
+    avgP: avgP == null || !(avgP > 0) ? null : avgP, kj: hasP && avgP > 0 ? work / 1000 : null,
+    avgHr: mean(ks, hr), maxHr: maxHr || null,
+    drift: H1 != null && H2 != null ? H2 - H1 : null,
+    decoupling: P1 > 0 && P2 > 0 && H1 > 0 && H2 > 0 ? ((P2 / H2) / (P1 / H1) - 1) * 100 : null,
+  };
+}
+
+// points of "heart rate against power" inside [a, b]: [[power, hr], ...] from the smoothed lanes, every `step`th sample
+export function hrPowerPoints(data, a, b, step = 4) {
+  const out = [];
+  for (let m = 0; m < data.idx.x.length; m += step) {
+    if (data.idx.x[m] < a || data.idx.x[m] > b) continue;
+    const k = data.idx.i[m], p = data.lanes.power[k], h = data.lanes.hr[k];
+    if (p != null && h != null && p > 0 && h > 0) out.push([p, h]);
+  }
+  return out;
+}

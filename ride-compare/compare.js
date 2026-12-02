@@ -1,7 +1,7 @@
 // Ride Compare, step 1: library + map. All rides as thin grey lines; the rides
 // inside the map window listed top left (yymmdd_hhmm); click a line or a row to select.
-import { loadSeries, makeRoute, prepareRide, sampleAt } from '../js/ridedata.js';
-import { drawLanes } from '../js/ridecharts.js';
+import { loadSeries, makeRoute, prepareRide, sampleAt, snapToRoute, stretchStats, hrPowerPoints, LANES } from '../js/ridedata.js';
+import { drawLanes, visibleLanes } from '../js/ridecharts.js';
 import { stamp, projection, prepare, ridesInWindow, ridesAt, allBox, scan, findFits, fitsFromFileList, cachedRides, saveMisc, loadMisc } from '../js/ridelib.js';
 
 const $ = id => document.getElementById(id);
@@ -17,10 +17,14 @@ let W = 0, H = 0, dpr = 1;
 const clampMpp = m => Math.min(300, Math.max(0.5, m));
 let baseKey = null, xMode = 'route', avg = 15;
 let cursorM = null, zoom = null;                    // crosshair (m along the base) and visible [x0, x1]
+let stretch = null, markMode = false, baseRoute = null, mapMark = false;       // the marked stretch {a, b} (m along the x axis)
+const hiddenLanes = new Set(JSON.parse(localStorage.getItem('rc-hidden') || '[]'));
+const yzoom = {};                                   // lane key -> [lo, hi] chosen by the user (else automatic)
 const loaded = new Map();                           // key -> samples of a ride (lanes are rebuilt when base/average change)
 const failed = new Map();                           // key -> message
 function chartRides() { return [...selected].map(([k, color]) => { const r = rides.find(x => x.key === k); return r?.data ? { ...r, color } : null; }).filter(Boolean); }
 const sampleAtRide = (r, m) => sampleAt(r.data.idx, m);
+const capture = (el, id) => { try { el.setPointerCapture(id); } catch (e) { /* no such pointer */ } };
 const status = t => { $('status').textContent = t; };
 
 // ------------------------------------------------------------ view
@@ -96,6 +100,15 @@ function draw() {
     line(r, mapOn ? '#E6ECF5' : '#8C97A6', mapOn ? 2 : 1.4, mapOn ? 0.8 : 0.38);
   }
   for (const r of rides) if (selected.has(r.key)) line(r, selected.get(r.key), 3, 1);
+  if (stretch && stretch.b > stretch.a) for (const r of chartRides()) {      // the marked stretch, thick, on every ride
+    const { x, i } = r.data.idx; ctx.strokeStyle = r.color; ctx.lineWidth = 7; ctx.globalAlpha = 0.6; ctx.beginPath(); let pen = false;
+    for (let m = 0; m < x.length; m++) {
+      if (x[m] < stretch.a) continue; if (x[m] > stretch.b) break;
+      const k = i[m]; if (r.data.series.lat[k] == null) continue;
+      const [sx, sy] = toScreen(...proj.xy(r.data.series.lat[k], r.data.series.lon[k])); if (pen) ctx.lineTo(sx, sy); else { ctx.moveTo(sx, sy); pen = true; }
+    }
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
   if (cursorM != null) for (const r of chartRides()) {
     const k = sampleAtRide(r, cursorM);
     if (k < 0 || r.data.series.lat[k] == null) continue;
@@ -147,13 +160,23 @@ $('rows').addEventListener('pointerleave', () => { if (hot) { hot = null; draw()
 // ------------------------------------------------------------ pointer: drag, pinch, wheel, click
 const ptrs = new Map();
 let downAt = null, pinch = null;
+const mapSnap = (sx, sy) => { const [x, y] = toWorld(sx, sy), n = baseRoute && snapToRoute(baseRoute, x, y); return n && n.off < 60 * view.mpp ? n.d : null; };
 cv.addEventListener('pointerdown', e => {
-  cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (e.shiftKey && baseRoute && xMode === 'route') {             // shift + drag along the base ride: mark a stretch
+    const d = mapSnap(e.clientX, e.clientY);
+    if (d != null) { mapMark = { anchor: d }; stretch = { a: d, b: d }; capture(cv, e.pointerId); return; }
+  }
+  capture(cv, e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   downAt = ptrs.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : null;
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mpp: view.mpp }; }
   cv.classList.add('drag');
 });
 cv.addEventListener('pointermove', e => {
+  if (mapMark) {
+    const d = mapSnap(e.clientX, e.clientY);
+    if (d != null) { stretch = { a: Math.min(mapMark.anchor, d), b: Math.max(mapMark.anchor, d) }; draw(); drawChart(); }
+    return;
+  }
   if (!ptrs.has(e.pointerId)) return;
   const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   if (ptrs.size === 1) {
@@ -169,6 +192,7 @@ cv.addEventListener('pointermove', e => {
   draw(); updateListSoon();
 });
 const up = e => {
+  if (mapMark) { mapMark = false; renderStretch(); drawChart(); draw(); return; }
   const was = ptrs.has(e.pointerId); ptrs.delete(e.pointerId);
   if (ptrs.size < 2) pinch = null;
   if (ptrs.size === 0) cv.classList.remove('drag');
@@ -213,7 +237,7 @@ const hidePick = () => { pickKeys = null; renderPick(); };
   const p = $('pick'); let d = null;
   p.addEventListener('pointerdown', e => {
     const h = e.target.closest('#pickHead'); if (!h || e.target.closest('button')) return;
-    d = { x: e.clientX - p.offsetLeft, y: e.clientY - p.offsetTop }; p.setPointerCapture(e.pointerId); e.preventDefault();
+    d = { x: e.clientX - p.offsetLeft, y: e.clientY - p.offsetTop }; capture(p, e.pointerId); e.preventDefault();
   });
   p.addEventListener('pointermove', e => {
     if (!d) return;
@@ -273,7 +297,7 @@ $('fileInput').onchange = async e => { await load(fitsFromFileList(e.target.file
   else if (h) { $('btnFolder').textContent = `Refresh “${h.name}”`; $('btnFolder').onclick = async () => { try { if (await h.requestPermission({ mode: 'read' }) === 'granted') { dir = h; await load(await findFits(h)); } else choose(); } catch (e) { choose(); } }; }
 })();
 addEventListener('resize', resize);
-window.__rideCompare = { refreshCharts, loaded, files, get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
+window.__rideCompare = { refreshCharts, setStretch: (a, b) => { stretch = { a, b }; renderStretch(); drawChart(); draw(); }, getStretch: () => stretch, loaded, files, get rides() { return rides; }, view, selected, setRides, fitAll, updateList, draw };
 
 
 // ------------------------------------------------------------ step 2: stacked charts of the selected rides
@@ -291,7 +315,7 @@ async function refreshCharts() {
   const keys = [...selected.keys()];
   document.body.classList.toggle('charts', keys.length > 0);
   $('charts').classList.toggle('on', keys.length > 0);
-  if (!keys.length) { for (const r of rides) delete r.data; cursorM = null; zoom = null; draw(); return; }
+  if (!keys.length) { for (const r of rides) delete r.data; cursorM = null; zoom = null; stretch = null; renderStretch(); draw(); return; }
   if (!keys.includes(baseKey)) { baseKey = keys[0]; zoom = null; }
   const sel = new Set(keys);
   for (const r of rides) if (!sel.has(r.key)) delete r.data;
@@ -304,6 +328,7 @@ async function refreshCharts() {
   const base = loaded.get(baseKey);
   if (!base) { note(msgs.join(' · ') || 'The base ride could not be read.'); drawChart(); return; }
   const route = xMode === 'route' && base.lat.some(v => v != null) ? makeRoute(base, proj) : null;
+  baseRoute = route;
   const own = xMode === 'own' || !route;
   if (xMode === 'route' && !route) msgs.push('the base ride has no positions: using own distance');
   for (const k of keys) {
@@ -313,7 +338,7 @@ async function refreshCharts() {
     if (k !== baseKey && !own && r.data.matchedKm < 0.1) msgs.push(`${r.name}: not on the base ride's road`);
   }
   note(msgs.join(' · '));
-  drawChart(); draw();
+  drawChart(); draw(); renderStretch();
 }
 function xRange() {
   const base = byKey(baseKey)?.data; if (!base) return [0, 1];
@@ -326,32 +351,96 @@ let geo = null;
 function drawChart() {
   const rs = chartRides(); if (!rs.length) return;
   const [x0, x1] = xRange();
-  geo = drawLanes($('chart'), rs, { x0, x1, cursor: cursorM });
+  geo = drawLanes($('chart'), rs, { x0, x1, cursor: cursorM, stretch, hidden: hiddenLanes, yzoom });
   $('chLeg').innerHTML = rs.map(r => `<span><i style="background:${r.color}"></i>${stamp(r.start, r.tz)}${r.key === baseKey ? ' (base)' : ''}</span>`).join('');
 }
-$('chBase').onchange = e => { baseKey = e.target.value; zoom = null; refreshCharts(); };
-$('chX').onchange = e => { xMode = e.target.value; zoom = null; refreshCharts(); };
+$('chBase').onchange = e => { baseKey = e.target.value; zoom = null; stretch = null; refreshCharts(); };
+$('chX').onchange = e => { xMode = e.target.value; zoom = null; stretch = null; refreshCharts(); };
 $('chSm').onchange = e => { avg = +e.target.value; refreshCharts(); };
-$('chReset').onclick = () => { zoom = null; drawChart(); };
-// crosshair, wheel zoom, drag to move along
+$('chReset').onclick = () => { zoom = null; for (const k of Object.keys(yzoom)) delete yzoom[k]; drawChart(); };
+$('chMark').onclick = () => { markMode = !markMode; $('chMark').classList.toggle('active', markMode); $('chart').style.cursor = markMode ? 'col-resize' : ''; };
+// lanes on/off
+{
+  const box = $('chLanesBox');
+  box.innerHTML = LANES.map(L => `<label><input type="checkbox" data-k="${L.key}" ${hiddenLanes.has(L.key) ? '' : 'checked'}> ${L.label}</label>`).join('');
+  box.onchange = e => { const k = e.target.dataset.k; if (e.target.checked) hiddenLanes.delete(k); else hiddenLanes.add(k); localStorage.setItem('rc-hidden', JSON.stringify([...hiddenLanes])); drawChart(); };
+}
+// plot height: drag the bar on the panel's top edge
+{
+  const h = $('chResize'); let d = null;
+  const set = px => { px = Math.max(150, Math.min(innerHeight - 90, px)); document.documentElement.style.setProperty('--chh', px + 'px'); return px; };
+  const saved = +localStorage.getItem('rc-chartH'); if (saved) set(saved);
+  h.addEventListener('pointerdown', e => { d = { y: e.clientY, h: $('charts').offsetHeight }; capture(h, e.pointerId); e.preventDefault(); });
+  h.addEventListener('pointermove', e => { if (d) { set(d.h + d.y - e.clientY); drawChart(); } });
+  h.addEventListener('pointerup', () => { if (d) { localStorage.setItem('rc-chartH', String(Math.round($('charts').offsetHeight))); d = null; } });
+}
+// pointer on the chart: crosshair; wheel zooms along the route; drag moves; shift+drag (or "Mark stretch") marks a stretch;
+// in the left margin of a lane the wheel scales that lane's values, dragging moves them, double-click resets them
 {
   const c = $('chart'); let drag = null;
-  const m = e => geo ? geo.mOf(e.clientX - c.getBoundingClientRect().left) : null;
+  const px = e => e.clientX - c.getBoundingClientRect().left, py = e => e.clientY - c.getBoundingClientRect().top;
+  const mOf = e => geo ? geo.mOf(px(e)) : null;
+  const laneAt = e => geo?.lanes.find(g => py(e) >= g.top && py(e) <= g.bot);
+  const inAxis = e => geo && px(e) < geo.L;
+  const valAt = (g, y) => g.rg[0] + (g.bot - y) / (g.bot - g.top) * (g.rg[1] - g.rg[0]);
+  c.addEventListener('pointerdown', e => {
+    if (!geo) return;
+    capture(c, e.pointerId);
+    const [x0, x1] = xRange();
+    if (inAxis(e)) { const g = laneAt(e); if (g) drag = { type: 'y', g, y: py(e), rg: [...g.rg] }; return; }
+    if (e.shiftKey || markMode) { const m = mOf(e); drag = { type: 'mark', anchor: m }; stretch = { a: m, b: m }; return; }
+    drag = { type: 'x', px: e.clientX, x0, x1 };
+  });
   c.addEventListener('pointermove', e => {
     if (!geo) return;
-    if (drag) { const [x0, x1] = xRange(), d = (drag.px - e.clientX) / (geo.R - geo.L) * (x1 - x0); zoom = [drag.x0 + d, drag.x1 + d]; }
-    cursorM = m(e); drawChart(); draw();
+    if (drag?.type === 'x') { const [a, b] = xRange(), d = (drag.px - e.clientX) / (geo.R - geo.L) * (b - a); zoom = [drag.x0 + d, drag.x1 + d]; }
+    else if (drag?.type === 'y') { const dv = (py(e) - drag.y) / (drag.g.bot - drag.g.top) * (drag.rg[1] - drag.rg[0]); yzoom[drag.g.key] = [drag.rg[0] + dv, drag.rg[1] + dv]; }
+    else if (drag?.type === 'mark') { const m = mOf(e); stretch = { a: Math.min(drag.anchor, m), b: Math.max(drag.anchor, m) }; draw(); }
+    cursorM = inAxis(e) ? null : mOf(e); drawChart(); draw();
   });
-  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); const [x0, x1] = xRange(); drag = { px: e.clientX, x0, x1 }; });
-  c.addEventListener('pointerup', () => { drag = null; });
+  c.addEventListener('pointerup', () => { if (drag?.type === 'mark') { if (stretch && stretch.b - stretch.a < 30) stretch = null; renderStretch(); drawChart(); draw(); } drag = null; });
   c.addEventListener('pointerleave', () => { if (!drag) { cursorM = null; drawChart(); draw(); } });
   c.addEventListener('wheel', e => {
     if (!geo) return; e.preventDefault();
-    const [x0, x1] = xRange(), at = m(e), f = Math.exp(e.deltaY * 0.0015);
+    const f = Math.exp(e.deltaY * 0.0015);
+    if (inAxis(e)) { const g = laneAt(e); if (g) { const v = valAt(g, py(e)); yzoom[g.key] = [v - (v - g.rg[0]) * f, v + (g.rg[1] - v) * f]; drawChart(); } return; }
+    const [x0, x1] = xRange(), at = mOf(e);
     zoom = [at - (at - x0) * f, at + (x1 - at) * f];
     if (zoom[1] - zoom[0] < 100) zoom = [at - 50, at + 50];
     drawChart();
   }, { passive: false });
-  c.addEventListener('dblclick', () => { zoom = null; drawChart(); });
+  c.addEventListener('dblclick', e => { if (inAxis(e)) { const g = laneAt(e); if (g) delete yzoom[g.key]; } else zoom = null; drawChart(); });
 }
+
+// ------------------------------------------------------------ step 3: the marked stretch (table + heart rate against power)
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`;
+const num = (v, d = 0) => v == null || !Number.isFinite(v) ? '–' : v.toFixed(d);
+function renderStretch() {
+  const el = $('stretch'), rs = chartRides();
+  if (!stretch || stretch.b - stretch.a < 30 || !rs.length) { el.style.display = 'none'; return; }
+  const rows = rs.map(r => ({ r, st: stretchStats(r.data, stretch.a, stretch.b) }));
+  $('stHead').textContent = `Stretch ${(stretch.a / 1000).toFixed(2)} to ${(stretch.b / 1000).toFixed(2)} km (${((stretch.b - stretch.a) / 1000).toFixed(2)} km)`;
+  $('stTable').innerHTML = '<tr><th>ride</th><th>time</th><th>km/h</th><th>W</th><th>kJ</th><th>HR</th><th>max</th><th title="heart rate, second half minus first half">drift</th><th title="change in power per heartbeat, second half against first half">decoupl.</th></tr>' +
+    rows.map(({ r, st }) => `<tr><td><i style="background:${r.color}"></i>${stamp(r.start, r.tz)}</td>` + (st
+      ? `<td>${mmss(st.seconds)}</td><td>${num(st.avgSpeed, 1)}</td><td>${num(st.avgP)}</td><td>${num(st.kj)}</td><td>${num(st.avgHr)}</td><td>${num(st.maxHr)}</td><td>${st.drift == null ? '–' : (st.drift > 0 ? '+' : '') + st.drift.toFixed(1)}</td><td>${st.decoupling == null ? '–' : st.decoupling.toFixed(1) + ' %'}</td>`
+      : '<td colspan="8">not on this stretch</td>') + '</tr>').join('');
+  el.style.display = 'block';
+  drawScatter(rs);
+}
+function drawScatter(rs) {
+  const c = $('stScatter'), ctx = c.getContext('2d'), w = c.clientWidth, h = c.clientHeight, dp = devicePixelRatio || 1;
+  if (c.width !== w * dp) { c.width = w * dp; c.height = h * dp; }
+  ctx.setTransform(dp, 0, 0, dp, 0, 0); ctx.clearRect(0, 0, w, h);
+  const sets = rs.map(r => ({ r, pts: hrPowerPoints(r.data, stretch.a, stretch.b) })), all = sets.flatMap(s => s.pts);
+  if (all.length < 3) { ctx.fillStyle = '#9BA5B4'; ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.fillText('no heart rate and power on this stretch', w / 2, h / 2); return; }
+  const px = all.map(p => p[0]), py = all.map(p => p[1]), x0 = Math.min(...px) - 5, x1 = Math.max(...px) + 5, y0 = Math.min(...py) - 3, y1 = Math.max(...py) + 3;
+  const L = 34, B = 16, X = v => L + (w - L - 6) * (v - x0) / (x1 - x0 || 1), Y = v => h - B - (h - B - 6) * (v - y0) / (y1 - y0 || 1);
+  ctx.strokeStyle = '#26313D'; ctx.fillStyle = '#9BA5B4'; ctx.font = '10px system-ui'; ctx.lineWidth = 1;
+  ctx.textAlign = 'right'; for (const v of [y0 + 3, (y0 + y1) / 2, y1 - 3]) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(w - 6, Y(v)); ctx.stroke(); ctx.fillText(String(Math.round(v)), L - 3, Y(v) + 3); }
+  ctx.textAlign = 'center'; for (const v of [x0 + 5, (x0 + x1) / 2, x1 - 5]) ctx.fillText(String(Math.round(v)), X(v), h - 3);
+  for (const { r, pts } of sets) { ctx.fillStyle = r.color; ctx.globalAlpha = 0.55; for (const [p, hr] of pts) { ctx.beginPath(); ctx.arc(X(p), Y(hr), 2.6, 0, 7); ctx.fill(); } }
+  ctx.globalAlpha = 1; ctx.fillStyle = '#9BA5B4'; ctx.textAlign = 'left'; ctx.fillText('HR vs W', L + 2, 10);
+}
+$('stZoom').onclick = () => { if (stretch) { const pad = (stretch.b - stretch.a) * 0.05; zoom = [stretch.a - pad, stretch.b + pad]; drawChart(); } };
+$('stClear').onclick = () => { stretch = null; renderStretch(); drawChart(); draw(); };
 addEventListener('resize', () => drawChart());
