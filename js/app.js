@@ -26,7 +26,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '60 · 261201_1845 (Ride Compare: pick list stays open)';
+export const APP_VERSION = '61 · 261201_1848 (Ride Compare: draggable pick list)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
