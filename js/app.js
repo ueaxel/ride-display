@@ -17,6 +17,7 @@ import { OutdoorPower } from './power.js';
 import { layOnRoute, memberAt, TEAM_COLORS } from './team.js';
 import { RawLog } from './rawlog.js';
 import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
+import { alignStraps, strapStats, pairsCsv } from './strapcompare.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -26,7 +27,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '66 · 261201_1940 (Ride Compare: tick all in the pick list)';
+export const APP_VERSION = '67 · 261201_1943 (Two heart-rate straps at once, compare)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -48,7 +49,12 @@ let streets = null;                              // OSM streets along the refere
 let streetsNote = '';
 const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr: 0, watts: null, tWatts: 0, fix: null, tFix: 0, cadSensor: null, tCad: 0,
   spo2: null, oxPr: null, oxPi: null, tOx: 0, oxWave: [], oxBeat: 0, oxHex: [],
-  alpha1: null, alpha1Art: 0, alpha1Ok: false, tRr: 0, rrPending: [], ecg: [], ecgFs: 130, tEcg: 0, ecgEnd: 0 };
+  alpha1: null, alpha1Art: 0, alpha1Ok: false, tRr: 0, rrPending: [], ecg: [], ecgFs: 130, tEcg: 0, ecgEnd: 0,
+  b: { hr: null, tHr: 0, contact: null, tRr: 0, alpha1: null, alpha1Art: 0, alpha1Ok: false, tAlpha: 0, rrPending: [] } };   // b = the second strap
+const dfaB = new RollingDfa();
+const beats = { a: [], b: [] };               // every beat of both straps with its arrival time, for the strap comparison
+const BEAT_CAP = 40000;
+const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const dfa = new RollingDfa();                   // DFA alpha1 on the strap's R-R intervals (120 s window, every 5 s)
 const links = {};
 const raw = new RawLog();                        // raw recording: every sensor value as it arrives
@@ -62,10 +68,11 @@ let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = nul
 function newRide() {
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
   S = { power: [], hr: [], cad: [], speed: [], dist: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
-    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [],
+    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
     routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
   dfa.reset(); live.alpha1 = null; live.rrPending = [];
+  dfaB.reset(); Object.assign(live.b, { alpha1: null, rrPending: [] }); beats.a.length = 0; beats.b.length = 0;
   outPower = new OutdoorPower(rider);
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
@@ -220,12 +227,15 @@ function tick() {
   S.pEst.push(Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
   S.cad.push(indoorMode() || links.cad ? cadence : null); S.hr.push(hr); S.speed.push(speed); S.dist.push(odo); S.wall.push(now);
   const oxFresh = oxOn() && now - live.tOx < 5000;
-  for (const k of ['spo2', 'oxPr', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
+  for (const k of ['spo2', 'oxPr', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'hrB', 'alpha1B', 'alpha1BOk', 'rrB', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
   S.spo2.push(oxFresh ? live.spo2 : null); S.oxPr.push(oxFresh ? live.oxPr : null);
   const aFresh = alphaFresh();
   S.alpha1.push(aFresh ? Math.round(live.alpha1 * 1000) / 1000 : null); S.alpha1Ok.push(aFresh ? live.alpha1Ok : null);
   S.rrArt.push(aFresh ? Math.round(live.alpha1Art * 1000) / 1000 : null);
   S.rr.push(live.rrPending.length ? live.rrPending.splice(0).map(v => Math.round(v * 1000) / 1000) : null);
+  { const b = live.b, fresh = links.hr2 && now - b.tHr < 3000, aF = links.hr2 && b.alpha1 != null && now - b.tAlpha < 8000;
+    S.hrB.push(fresh ? b.hr : null); S.alpha1B.push(aF ? Math.round(b.alpha1 * 1000) / 1000 : null); S.alpha1BOk.push(aF ? b.alpha1Ok : null);
+    S.rrB.push(b.rrPending.length ? b.rrPending.splice(0).map(v => Math.round(v * 1000) / 1000) : null); }
   S.lat.push(fix ? fix.lat : null); S.lon.push(fix ? fix.lon : null); S.alt.push(fix && fix.alt != null ? fix.alt : null);
   // Indoors on a reference route: the route's GPS point at your route distance, so the
   // saved .fit lies on the same road as the original ride (compare spot by spot).
@@ -754,12 +764,12 @@ class DemoGps {
 function saveCsv() {
   const n = S.dist.length;
   if (!n) { banner('Nothing recorded yet.'); return; }
-  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse,dfa_alpha1,rr_artifact_pct';
+  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse,dfa_alpha1,rr_artifact_pct,heart_rate_strap2,dfa_alpha1_strap2';
   const rows = [head];
   const f = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
   for (let i = 0; i < n; i++) {
     rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.dist[i], 1),
-      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1)].join(','));
+      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1), f(S.hrB?.[i]), f(S.alpha1B?.[i], 3)].join(','));
   }
   if (steps.steps.length) {
     rows.push('', 'step_at_s,direction,from_w,to_w,delay_s,tau_s,amplitude_bpm,r2,hrr60_bpm');
@@ -1038,9 +1048,25 @@ const onHrData = d => {
   for (const rr of d.rr || []) {
     raw.add({ rr_s: rr });
     dfa.add(rr, live.tRr = (live.tRr || 0) + rr);          // beat clock: sum of the R-R intervals
+    beats.a.push({ at: Date.now(), rr }); if (beats.a.length > BEAT_CAP) beats.a.shift();
     live.rrPending.push(rr); if (live.rrPending.length > 30) live.rrPending.shift();
   }
   if (d.rr && d.rr.length) { live.alpha1 = dfa.value; live.alpha1Art = dfa.artifact; live.alpha1Ok = dfa.reliable; live.tAlpha = Date.now(); }
+};
+// the second strap (worn at the same time): same processing, own state, recorded as hr_b / rr_b_s in the raw log
+const onHr2Data = d => {
+  const b = live.b;
+  b.contact = d.contact;
+  if (d.contact === false) { b.hr = null; return; }
+  b.hr = d.hr; b.tHr = Date.now();
+  raw.add({ hr_b: d.hr });
+  for (const rr of d.rr || []) {
+    raw.add({ rr_b_s: rr });
+    dfaB.add(rr, b.tRr = (b.tRr || 0) + rr);
+    b.rrPending.push(rr); if (b.rrPending.length > 30) b.rrPending.shift();
+    beats.b.push({ at: Date.now(), rr }); if (beats.b.length > BEAT_CAP) beats.b.shift();
+  }
+  if (d.rr && d.rr.length) { b.alpha1 = dfaB.value; b.alpha1Art = dfaB.artifact; b.alpha1Ok = dfaB.reliable; b.tAlpha = Date.now(); }
 };
 // Polar H10 ECG: kept for the ECG view, recorded in the raw log
 const onEcgData = f => {
@@ -1075,6 +1101,50 @@ function renderAlpha() {
   D.drawAlphaTrace($('alphaTrace'), S, { window: traceWin });
   D.drawAlphaPower($('alphaPow'), S);
 }
+// Two straps at once: pair the beats, show the differences
+let strapTimer = null, strapCache = null;
+function strapResult(win) {
+  const A = beats.a, B = beats.b;
+  const key = `${A.length}/${B.length}`;
+  if (strapCache && strapCache.key === key) return strapCache;
+  const r = alignStraps(A, B);
+  strapCache = { key, r, stats: strapStats(r) };
+  return strapCache;
+}
+function showStraps() {
+  const dlg = $('dlgStraps');
+  const nameA = links.hr?.name || 'strap A', nameB = links.hr2?.name || 'strap B';
+  const draw = () => {
+    const a = beats.a, b = beats.b, now = Date.now(), win = +$('stWindow').value;
+    const fresh = (x, t) => x != null && now - t < 5000;
+    const cell = (v, d = 0, u = '') => v == null ? '–' : v.toFixed(d) + u;
+    $('stNote').textContent = !links.hr2 ? 'Connect the second strap first (☰ → Second HR strap). Wear both straps, start the raw recording if you want the full data, and ride or sit still for a few minutes.' :
+      `A = ${nameA}${links.hr?.ecg ? ' (ECG)' : ''}, B = ${nameB}${links.hr2?.ecg ? ' (ECG)' : ''}. α1 of each strap comes from its own beats.`;
+    $('stTab').innerHTML = `<tr><th></th><th>A ${esc(nameA)}</th><th>B ${esc(nameB)}</th></tr>
+      <tr><td>Heart rate</td><td>${cell(fresh(live.hr, live.tHr) ? live.hr : null)}</td><td>${cell(fresh(live.b.hr, live.b.tHr) ? live.b.hr : null)}</td></tr>
+      <tr><td>Beats received</td><td>${a.length}</td><td>${b.length}</td></tr>
+      <tr><td>DFA α1</td><td>${cell(alphaFresh() ? live.alpha1 : null, 2)}</td><td>${cell(live.b.alpha1 != null && now - live.b.tAlpha < 8000 ? live.b.alpha1 : null, 2)}</td></tr>
+      <tr><td>Artifacts in the α1 window</td><td>${cell(alphaFresh() ? live.alpha1Art * 100 : null, 1, ' %')}</td><td>${cell(live.b.alpha1 != null ? live.b.alpha1Art * 100 : null, 1, ' %')}</td></tr>`;
+    if (a.length < 20 || b.length < 20) { $('stStats').textContent = 'Pairing starts when both straps have sent about 20 beats.'; D.drawStrapDiff($('stDiffC'), [], { t0: 0, t1: 1 }); D.drawStrapAlpha($('stAlphaC'), S.alpha1, S.alpha1B || []); return; }
+    const { r, stats: st } = strapResult(win);
+    $('stStats').innerHTML = `<b>Beats paired:</b> ${st.paired} of ${Math.max(st.nA, st.nB)} (${cell(st.pairedPct, 1, ' %')}) · only in A: ${st.onlyA} · only in B: ${st.onlyB} · intervals that differ by more than 150 ms (a beat missed or added): ${st.mismatched}<br>
+      <b>Interval B − A:</b> mean ${cell(st.mean, 1, ' ms')}, spread (SD) ${cell(st.sd, 1, ' ms')}, 95 % of beats within ${cell(st.p95, 1, ' ms')}, largest ${cell(st.max, 0, ' ms')} · clock shift between the straps ${(st.shift * 1000).toFixed(0)} ms`;
+    const tEnd = r.pairs.length ? r.pairs[r.pairs.length - 1].t : 0;
+    D.drawStrapDiff($('stDiffC'), r.pairs, win ? { t0: tEnd - win, t1: tEnd } : { t0: r.pairs[0]?.t ?? 0, t1: tEnd });
+    D.drawStrapAlpha($('stAlphaC'), S.alpha1, S.alpha1B || [], { window: win || 36000 });
+  };
+  dlg.showModal(); draw();
+  clearInterval(strapTimer); strapTimer = setInterval(() => { if (!dlg.open) { clearInterval(strapTimer); return; } draw(); }, 2000);
+  $('stWindow').onchange = draw;
+}
+$('mStraps').onclick = () => { $('dlgMenu').close(); showStraps(); };
+$('stClose').onclick = () => $('dlgStraps').close();
+$('stCsvBtn').onclick = () => {
+  if (beats.a.length < 20 || beats.b.length < 20) { banner('Nothing to save yet: both straps need to have sent beats.'); return; }
+  const csv = pairsCsv(strapResult().r, (links.hr?.name || 'A').replace(/[^\w]+/g, '_'), (links.hr2?.name || 'B').replace(/[^\w]+/g, '_'));
+  download(new Blob([csv], { type: 'text/csv' }), 'csv');
+};
+
 // ECG strip dialog (Polar H10)
 let ecgRaf = null;
 function showEcg() {
@@ -1166,6 +1236,19 @@ const onTrainerData = d => {
 };
 const connectHr = (d, st, all) => connectHeartRate(d, st, all, onEcgData);   // a Polar H10 also streams ECG
 $('btnHr').onclick = () => bt('hr', connectHr, $('btnHr'), onHrData);
+const connectHr2 = async (d, st, all) => {               // the other strap: not the one already connected as strap 1
+  const l = await connectHeartRate(d, st, all, onEcgData);
+  if (links.hr && l.device?.id && l.device.id === links.hr.device?.id) { l.close(); throw new Error('that is the same strap as HR strap 1: choose the other one'); }
+  return l;
+};
+const toggleHr2 = async () => {
+  if (!links.hr && !links.hr2) { banner('Connect the first HR strap (HR at the top) before the second.'); return; }
+  await bt('hr2', connectHr2, $('btnHr2'), onHr2Data);
+  $('btnHr2').style.display = links.hr2 ? '' : 'none';
+  render();
+};
+$('btnHr2').onclick = toggleHr2;
+$('mHr2').onclick = () => { $('dlgMenu').close(); toggleHr2(); };
 $('btnTrainer').onclick = () => bt('trainer', connectTrainer, $('btnTrainer'), onTrainerData);
 $('btnGps').onclick = toggleGps;
 $('btnCad').onclick = () => bt('cad', connectCadence, $('btnCad'), onCadData);
@@ -1352,7 +1435,7 @@ window.addEventListener('hashchange', () => { if (MODES.includes(location.hash.s
 // ------------------------------------------------------------------ start
 
 $('ctlMode').value = ctlMode;
-for (const id of ['btnHr', 'btnTrainer', 'btnCad', 'btnOx']) $(id).dataset.label = $(id).textContent;
+for (const id of ['btnHr', 'btnHr2', 'btnTrainer', 'btnCad', 'btnOx']) $(id).dataset.label = $(id).textContent;
 document.body.dataset.mode = mode;
 history.replaceState(null, '', '#' + mode);
 video = initVideoScreen({
@@ -1377,4 +1460,4 @@ setInterval(() => { if (mode === 'ghost' && !running && ref && live.fix && Date.
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // for tests: run n seconds at once
-window.__rideDisplay = { fastForward(n) { quiet = true; for (let i = 0; i < n; i++) tick(); quiet = false; render(); }, setMode, toggleDemo, toggleStart, get state() { return { S, ref, steps, clock, pos, odo, video, area, trail, refTrail, offset, outPower, settings, refs }; }, resync, restoreRide, newRide, teamAt: () => (ref ? teamAt(clock.seconds) : []), showRides, getArea, selectRef, buildFit: () => Array.from(buildFit(S, { indoor: indoorMode() })), links, live, setCtlMode };
+window.__rideDisplay = { onHrData, onHr2Data, beats, showStraps, fastForward(n) { quiet = true; for (let i = 0; i < n; i++) tick(); quiet = false; render(); }, setMode, toggleDemo, toggleStart, get state() { return { S, ref, steps, clock, pos, odo, video, area, trail, refTrail, offset, outPower, settings, refs }; }, resync, restoreRide, newRide, teamAt: () => (ref ? teamAt(clock.seconds) : []), showRides, getArea, selectRef, buildFit: () => Array.from(buildFit(S, { indoor: indoorMode() })), links, live, setCtlMode };
