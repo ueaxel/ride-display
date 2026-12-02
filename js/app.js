@@ -26,7 +26,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '64 · 261201_1907 (Ride Compare: beat to beat, DFA alpha1)';
+export const APP_VERSION = '65 · 261201_1933 (Ride Compare: alpha1 shown with decimals)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));

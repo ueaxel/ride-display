@@ -55,9 +55,11 @@ export function drawLanes(canvas, rides, { x0, x1, cursor = null, stretch = null
     geo.lanes.push({ key: lane.key, top, bot, Y, rg });
     ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(geo.L, top, geo.R - geo.L, bot - top);
     ctx.font = '11px system-ui'; ctx.lineWidth = 1; ctx.textAlign = 'right';
-    for (const v of ticks(rg[0], rg[1], laneH > 70 ? 3 : 2)) {
+    const tk = lane.fixed ? [0, 0.5, 1, 1.5].filter(v => v >= rg[0] - 1e-9 && v <= rg[1] + 1e-9) : ticks(rg[0], rg[1], laneH > 70 ? 3 : 2);
+    const dec = tk.length > 1 ? Math.max(0, Math.min(2, Math.ceil(-Math.log10(Math.abs(tk[1] - tk[0]) || 1)))) : 0;
+    for (const v of tk) {
       ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(geo.L, Y(v)); ctx.lineTo(geo.R, Y(v)); ctx.stroke();
-      ctx.fillStyle = C.muted; ctx.fillText(Math.abs(v) >= 100 || Number.isInteger(v) ? String(Math.round(v)) : v.toFixed(1), geo.L - 4, Y(v) + 4);
+      ctx.fillStyle = C.muted; ctx.fillText(v.toFixed(dec), geo.L - 4, Y(v) + 4);
     }
     ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.fillText(lane.label, geo.L + 4, top + 11);
     if (lane.zero) { ctx.strokeStyle = '#6A7686'; ctx.beginPath(); ctx.moveTo(geo.L, Y(0)); ctx.lineTo(geo.R, Y(0)); ctx.stroke(); }
@@ -103,7 +105,7 @@ export function drawLanes(canvas, rides, { x0, x1, cursor = null, stretch = null
         const k = sampleAt(r.data.idx, cursor), v = k >= 0 ? r.data.lanes[g.key][k] : null;
         if (v == null) continue;
         ctx.fillStyle = r.color; ctx.beginPath(); ctx.arc(cx, g.Y(v), 3.5, 0, 7); ctx.fill();
-        parts.push({ color: r.color, text: g.key === 'gap' ? `${v > 0 ? '+' : ''}${v.toFixed(0)}` : g.key === 'alt' || g.key === 'speed' ? v.toFixed(1) : String(Math.round(v)) });
+        parts.push({ color: r.color, text: g.key === 'gap' ? `${v > 0 ? '+' : ''}${v.toFixed(0)}` : g.key === 'alpha' ? v.toFixed(2) : g.key === 'alt' || g.key === 'speed' ? v.toFixed(1) : String(Math.round(v)) });
       }
       // values in a small box beside the line, on the side with room
       ctx.font = 'bold 11px system-ui';
