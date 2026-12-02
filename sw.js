@@ -7,6 +7,7 @@ self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  if (new URL(e.request.url).origin !== location.origin) return;     // map tiles etc.: not kept here
   if (new URL(e.request.url).pathname.includes('/rides/')) return;   // streamed ride videos: straight to the server
   // always ask the server for the newest file (revalidate; GitHub Pages lets browsers keep files 10 min)
   e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
