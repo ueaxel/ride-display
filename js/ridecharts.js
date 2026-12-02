@@ -33,6 +33,7 @@ function range(lane, rides, x0, x1) {
     }
   }
   if (!(hi >= lo)) return null;
+  if (lane.fixed) return lane.fixed;
   if (lane.zero) { const m = Math.max(5, Math.abs(lo), Math.abs(hi)); return [-m, m]; }
   const pad = (hi - lo) * 0.08 || 1;
   return [lane.key === 'speed' || lane.key === 'power' || lane.key === 'cad' ? Math.max(0, lo - pad) : lo - pad, hi + pad];
@@ -60,6 +61,7 @@ export function drawLanes(canvas, rides, { x0, x1, cursor = null, stretch = null
     }
     ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.fillText(lane.label, geo.L + 4, top + 11);
     if (lane.zero) { ctx.strokeStyle = '#6A7686'; ctx.beginPath(); ctx.moveTo(geo.L, Y(0)); ctx.lineTo(geo.R, Y(0)); ctx.stroke(); }
+    for (const [v, col] of lane.marks || []) if (v > rg[0] && v < rg[1]) { ctx.strokeStyle = col; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(geo.L, Y(v)); ctx.lineTo(geo.R, Y(v)); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = col; ctx.textAlign = 'right'; ctx.fillText(v.toFixed(2), geo.R - 3, Y(v) - 3); }
     ctx.save(); ctx.beginPath(); ctx.rect(geo.L, top - 1, geo.R - geo.L, bot - top + 2); ctx.clip();
     for (const r of rides) {
       const a = r.data.lanes[lane.key], { x, i } = r.data.idx;

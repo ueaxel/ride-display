@@ -25,7 +25,8 @@ const BASE = {
 };
 
 // Yields [global message number, {field number: value}] for each data message.
-export function* readFit(buffer) {
+// With { arrays: true }, a field that holds several values (for example the five R-R intervals of an hrv message) comes back as an array.
+export function* readFit(buffer, { arrays = false } = {}) {
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   const headerSize = bytes[0];
@@ -39,7 +40,7 @@ export function* readFit(buffer) {
     if (rec & 0x80) {                       // compressed timestamp header
       const d = defs[(rec >> 5) & 0x3];
       if (!d) throw new Error('Damaged .fit file.');
-      const values = parseData(view, pos, d);
+      const values = parseData(view, pos, d, arrays);
       pos += d.size;
       if (lastTs !== null) {
         let ts = (lastTs & ~0x1F) + (rec & 0x1F);
@@ -67,7 +68,7 @@ export function* readFit(buffer) {
     } else {
       const d = defs[local];
       if (!d) throw new Error('Damaged .fit file.');
-      const values = parseData(view, pos, d);
+      const values = parseData(view, pos, d, arrays);
       pos += d.size;
       if (253 in values) lastTs = values[253];
       yield [d.glob, values];
@@ -75,7 +76,7 @@ export function* readFit(buffer) {
   }
 }
 
-function parseData(view, pos, d) {
+function parseData(view, pos, d, arrays = false) {
   const values = {};
   let p = pos;
   for (const [num, size, base] of d.fields) {
@@ -83,6 +84,10 @@ function parseData(view, pos, d) {
     if (spec && spec[1] === size) {
       const v = view[spec[0]](p, d.little);
       if ((spec[2] === null || v !== spec[2]) && !Number.isNaN(v)) values[num] = v;
+    } else if (arrays && spec && size > spec[1] && size % spec[1] === 0) {
+      const list = [];
+      for (let o = 0; o < size; o += spec[1]) { const v = view[spec[0]](p + o, d.little); if ((spec[2] === null || v !== spec[2]) && !Number.isNaN(v)) list.push(v); }
+      values[num] = list;
     }
     p += size;
   }
