@@ -191,11 +191,12 @@ function updateList() {
   $('listHead').textContent = rides.length ? `${listed.length} of ${rides.length} rides in this map window` : 'Rides in this map window';
   $('rows').innerHTML = listed.map(rowHtml).join('') || (rides.length ? '<div class="row"><span class="nm">none: move or zoom the map</span></div>' : '');
 }
-function toggle(r) {
-  if (selected.has(r.key)) selected.delete(r.key);
-  else { const used = new Set(selected.values()); selected.set(r.key, COLORS.find(c => !used.has(c)) || COLORS[selected.size % COLORS.length]); }
+const nextColor = () => { const used = new Set(selected.values()); return COLORS.find(c => !used.has(c)) || COLORS[selected.size % COLORS.length]; };
+function setMany(list, on) {                         // tick or untick several rides at once (one redraw, one chart load)
+  for (const r of list) { if (on) { if (!selected.has(r.key)) selected.set(r.key, nextColor()); } else selected.delete(r.key); }
   draw(); updateList(); renderPick(); refreshCharts();
 }
+function toggle(r) { setMany([r], !selected.has(r.key)); }
 const byKey = k => rides.find(r => r.key === k);
 $('rows').addEventListener('click', e => { const el = e.target.closest('.row'); if (el?.dataset.k) toggle(byKey(el.dataset.k)); });
 $('rows').addEventListener('pointerover', e => { const el = e.target.closest('.row'); const k = el?.dataset.k || null; if (k !== hot) { hot = k; draw(); el?.classList.add('hot'); } });
@@ -272,7 +273,8 @@ let pickKeys = null;
 function renderPick() {
   const p = $('pick');
   if (!pickKeys) { p.style.display = 'none'; return; }
-  p.innerHTML = `<div id="pickHead"><span>${pickKeys.length} rides here</span><button id="pickClose" title="Close (Esc)">Close</button></div>` + pickKeys.map(k => rowHtml(byKey(k))).join('');
+  const all = pickKeys.every(k => selected.has(k));
+  p.innerHTML = `<div id="pickHead"><span>${pickKeys.length} rides here</span><label title="Tick or untick every ride in this list"><input type="checkbox" id="pickAll" ${all ? 'checked' : ''}> tick all</label><button id="pickClose" title="Close (Esc)">Close</button></div>` + pickKeys.map(k => rowHtml(byKey(k))).join('');
   p.style.display = 'block';
 }
 const hidePick = () => { pickKeys = null; renderPick(); };
@@ -280,7 +282,7 @@ const hidePick = () => { pickKeys = null; renderPick(); };
 {
   const p = $('pick'); let d = null;
   p.addEventListener('pointerdown', e => {
-    const h = e.target.closest('#pickHead'); if (!h || e.target.closest('button')) return;
+    const h = e.target.closest('#pickHead'); if (!h || e.target.closest('button, label, input')) return;
     d = { x: e.clientX - p.offsetLeft, y: e.clientY - p.offsetTop }; capture(p, e.pointerId); e.preventDefault();
   });
   p.addEventListener('pointermove', e => {
@@ -291,7 +293,9 @@ const hidePick = () => { pickKeys = null; renderPick(); };
   p.addEventListener('pointerup', end); p.addEventListener('pointercancel', end);
 }
 addEventListener('keydown', e => { if (e.key === 'Escape') hidePick(); });
+$('pick').addEventListener('change', e => { if (e.target.id === 'pickAll') setMany(pickKeys.map(byKey), e.target.checked); });
 $('pick').addEventListener('click', e => {
+  if (e.target.id === 'pickAll') return;
   if (e.target.closest('#pickClose')) return hidePick();
   const el = e.target.closest('.row'); if (el?.dataset.k) toggle(byKey(el.dataset.k));     // stays open: tick several
 });
