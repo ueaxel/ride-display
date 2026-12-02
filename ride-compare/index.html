@@ -37,17 +37,19 @@
   #empty p { color:var(--muted); margin:8px 0 14px; line-height:1.4; }
   #hint { left:10px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:12px; }
   @media (max-width:640px) { #status { display:none; } #bar { left:10px; right:10px; justify-content:flex-end; } #list { top:62px; max-height:calc(100dvh - 120px); } #hint { display:none; } }
+  #credit { right:90px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:11px; }
   #scale { right:10px; bottom:10px; padding:5px 10px; color:var(--muted); font-size:12px; }
 </style>
 </head>
 <body>
 <canvas id="map"></canvas>
 <div id="list" class="float"><div id="listHead">Rides in this map window</div><div id="rows"></div></div>
-<div id="bar" class="float"><span id="status"></span><button id="btnFolder" class="primary">Choose Rides folder</button><button id="btnFit">Show all</button></div>
+<div id="bar" class="float"><span id="status"></span><button id="btnFolder" class="primary">Choose Rides folder</button><button id="btnFit">Show all</button><button id="btnMap">Map: on</button></div>
 <div id="pick" class="float"></div>
 <div id="empty" class="float"><b>Ride Compare</b><p>Choose the folder with your .fit files (for example <b>~/Rides</b>). Every ride is read once and kept in this browser; the files are never changed.</p><button id="btnFolder2" class="primary">Choose Rides folder</button></div>
 <div id="hint" class="float">drag: move · wheel / pinch: zoom · click a line or a row: select</div>
 <div id="scale" class="float"></div>
+<div id="credit" class="float">© OpenStreetMap contributors</div>
 <input id="fileInput" type="file" webkitdirectory multiple hidden>
 <script type="module" src="compare.js"></script>
 </body>

@@ -32,12 +32,47 @@ function fitAll() {
   draw(); updateList();
 }
 
+// ------------------------------------------------------------ background map (OpenStreetMap tiles, darkened)
+const tiles = new Map();                             // 'z/x/y' -> Image (kept: the newest 400)
+let mapOn = localStorage.getItem('rc-map') !== 'off';
+const tileImg = (z, x, y) => {
+  const k = `${z}/${x}/${y}`;
+  let im = tiles.get(k);
+  if (im) { tiles.delete(k); tiles.set(k, im); return im; }          // newest last
+  im = new Image(); im.onload = () => { im.ok = true; draw(); }; im.onerror = () => { im.bad = true; };
+  im.src = `https://tile.openstreetmap.org/${k}.png`;
+  tiles.set(k, im);
+  if (tiles.size > 400) tiles.delete(tiles.keys().next().value);
+  return im;
+};
+const tx = (lon, z) => (lon + 180) / 360 * 2 ** z;
+const ty = (lat, z) => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** z;
+const tlon = (x, z) => x / 2 ** z * 360 - 180;
+const tlat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
+function drawTiles() {
+  if (!mapOn || !proj) return;
+  const [x0, y0, x1, y1] = windowBox(), [latS, lonW] = proj.ll(x0, y0), [latN, lonE] = proj.ll(x1, y1);
+  const z = Math.max(2, Math.min(17, Math.round(Math.log2(156543.03 * Math.cos((latS + latN) / 2 * Math.PI / 180) / view.mpp))));
+  const a = Math.floor(tx(lonW, z)), b = Math.floor(tx(lonE, z)), c = Math.floor(ty(latN, z)), d = Math.floor(ty(latS, z));
+  if ((b - a + 1) * (d - c + 1) > 80) return;                           // far too many: zoomed out beyond the library
+  const n = 2 ** z;
+  ctx.filter = 'invert(1) hue-rotate(180deg) brightness(.8) contrast(.9)';   // the light map in dark colours
+  for (let y = c; y <= d; y++) for (let x = a; x <= b; x++) {
+    if (y < 0 || y >= n) continue;
+    const im = tileImg(z, ((x % n) + n) % n, y);
+    if (!im.ok) continue;
+    const [sx0, sy0] = toScreen(...proj.xy(tlat(y, z), tlon(x, z))), [sx1, sy1] = toScreen(...proj.xy(tlat(y + 1, z), tlon(x + 1, z)));
+    ctx.drawImage(im, sx0 - 0.5, sy0 - 0.5, sx1 - sx0 + 1, sy1 - sy0 + 1);
+  }
+  ctx.filter = 'none';
+}
+
 // ------------------------------------------------------------ drawing
 function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0E141B'; ctx.fillRect(0, 0, W, H);
-  grid();
+  if (mapOn && proj) drawTiles(); else grid();
   const win = windowBox();
   const line = (r, color, width, alpha) => {
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.globalAlpha = alpha; ctx.beginPath();
@@ -49,7 +84,7 @@ function draw() {
   for (const r of rides) {
     if (selected.has(r.key) || r.key === hot) continue;
     if (!r.box || r.box[0] > win[2] || r.box[2] < win[0] || r.box[1] > win[3] || r.box[3] < win[1]) continue;
-    line(r, '#8C97A6', 1.3, 0.38);
+    line(r, mapOn ? '#E6ECF5' : '#8C97A6', mapOn ? 2 : 1.4, mapOn ? 0.8 : 0.38);
   }
   for (const r of rides) if (selected.has(r.key)) line(r, selected.get(r.key), 3, 1);
   const h = rides.find(r => r.key === hot);
@@ -181,6 +216,8 @@ async function choose() {
 }
 $('btnFolder').onclick = $('btnFolder2').onclick = choose;
 $('btnFit').onclick = fitAll;
+$('btnMap').onclick = () => { mapOn = !mapOn; localStorage.setItem('rc-map', mapOn ? 'on' : 'off'); $('btnMap').textContent = mapOn ? 'Map: on' : 'Map: off'; draw(); };
+$('btnMap').textContent = mapOn ? 'Map: on' : 'Map: off';
 $('fileInput').onchange = async e => { await load(fitsFromFileList(e.target.files)); };
 
 // first: what was kept from last time (no permission needed), then refresh from the folder if Chrome lets us
