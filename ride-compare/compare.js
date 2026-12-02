@@ -137,7 +137,7 @@ function updateList() {
 function toggle(r) {
   if (selected.has(r.key)) selected.delete(r.key);
   else { const used = new Set(selected.values()); selected.set(r.key, COLORS.find(c => !used.has(c)) || COLORS[selected.size % COLORS.length]); }
-  draw(); updateList(); refreshCharts();
+  draw(); updateList(); renderPick(); refreshCharts();
 }
 const byKey = k => rides.find(r => r.key === k);
 $('rows').addEventListener('click', e => { const el = e.target.closest('.row'); if (el?.dataset.k) toggle(byKey(el.dataset.k)); });
@@ -151,7 +151,7 @@ cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   downAt = ptrs.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : null;
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mpp: view.mpp }; }
-  hidePick(); cv.classList.add('drag');
+  cv.classList.add('drag');
 });
 cv.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return;
@@ -194,13 +194,25 @@ function clickMap(sx, sy) {
   const hits = ridesAt(rides, x, y, 10 * view.mpp);
   if (!hits.length) return;
   if (hits.length === 1) return toggle(hits[0].ride);
-  // several rides share this road: short list to pick from
+  // several rides share this road: a list to pick from; it stays open (so several can be ticked) until Close
+  pickKeys = hits.slice(0, 12).map(h => h.ride.key);
   const p = $('pick');
-  p.innerHTML = hits.slice(0, 12).map(h => rowHtml(h.ride)).join('');
-  p.style.display = 'block'; p.style.left = Math.min(sx, W - 260) + 'px'; p.style.top = Math.min(sy, H - 40 - Math.min(hits.length, 12) * 30) + 'px';
+  p.style.left = Math.max(10, Math.min(sx, W - 270)) + 'px'; p.style.top = Math.max(10, Math.min(sy, H - 60 - Math.min(hits.length, 12) * 30)) + 'px';
+  renderPick();
 }
-const hidePick = () => { $('pick').style.display = 'none'; };
-$('pick').addEventListener('click', e => { const el = e.target.closest('.row'); if (el?.dataset.k) { toggle(byKey(el.dataset.k)); hidePick(); } });
+let pickKeys = null;
+function renderPick() {
+  const p = $('pick');
+  if (!pickKeys) { p.style.display = 'none'; return; }
+  p.innerHTML = `<div id="pickHead"><span>${pickKeys.length} rides here</span><button id="pickClose" title="Close (Esc)">Close</button></div>` + pickKeys.map(k => rowHtml(byKey(k))).join('');
+  p.style.display = 'block';
+}
+const hidePick = () => { pickKeys = null; renderPick(); };
+addEventListener('keydown', e => { if (e.key === 'Escape') hidePick(); });
+$('pick').addEventListener('click', e => {
+  if (e.target.closest('#pickClose')) return hidePick();
+  const el = e.target.closest('.row'); if (el?.dataset.k) toggle(byKey(el.dataset.k));     // stays open: tick several
+});
 
 // ------------------------------------------------------------ library
 function setRides(list) {
