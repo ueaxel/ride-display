@@ -5,6 +5,7 @@
 // reload doesn't lose it; exported as one CSV, one row per value.
 
 const COLS = ['pleth', 'beat', 'spo2', 'ox_pulse', 'pi', 'hr', 'rr_s', 'power', 'cadence', 'speed_kmh', 'lat', 'lon', 'gps_acc_m', 'alt_m', 'ecg_uv', 'hr_b', 'rr_b_s'];   // new columns only at the end: saved recordings index by position
+const RESUME_MS = 30 * 60 * 1000;   // after a reload a running recording carries on only if it got a value this recently
 
 function db() {
   return new Promise((resolve, reject) => {
@@ -85,14 +86,16 @@ export class RawLog {
       await new Promise((res, rej) => { const tx = d.transaction('raw', 'readwrite'); tx.objectStore('raw').put({ ...this.rec, on: this.on }, 'last'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
     } catch (e) { /* storage unavailable: kept in memory */ }
   }
-  // the last recording after a reload (carries on if it was still running)
+  // the last recording after a reload (carries on if it was still running and is not stale:
+  // a forgotten one would otherwise collect every later session into the same CSV)
   async restore() {
     try {
       const d = await db();
       const r = await new Promise(res => { const q = d.transaction('raw').objectStore('raw').get('last'); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
       if (r && r.t) {
         this.rec = { start: r.start, t: r.t, col: r.col, val: r.val };
-        if (r.on) { this.on = true; this.saveTimer = setInterval(() => this.save(), 10000); }
+        if (r.on && Date.now() - (r.start + this.seconds * 1000) < RESUME_MS) { this.on = true; this.saveTimer = setInterval(() => this.save(), 10000); }
+        else if (r.on) await this.save();   // stale: stays stopped, kept for saving
       }
     } catch (e) { /* */ }
     return this.rec;
