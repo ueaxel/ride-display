@@ -32,7 +32,7 @@ Wear both a Polar H10 and an HRM 200 (or any two straps). Connect the first with
 
 ## Workouts for the trainer (ramp test, intervals)
 
-`workouts/` has a ramp test (`Ramp_test_100-320W_20W_per_3min.fit`) and `workout.mjs`, which builds a `.fit` file from a plan such as `5@90 ramp(100,320,20,3) 5@80` or `rep(4;4@250 4@120)`. Load it as the reference ride, set Resistance to *ghost power (ERG)*, and the R200 holds the file's watts second by second. See `workouts/README.md`. Test: `node tests/check_workouts.mjs`.
+`workouts/` has a ramp test (`Ramp_test_100-320W_20W_per_3min.fit`) and `workout.mjs`, which builds a `.fit` file from a plan such as `5@90 ramp(100,320,20,3) 5@80` or `rep(4;4@250 4@120)`. Load it as the reference ride, set Resistance to *ghost power (ERG)*, and the R200 holds the file's watts second by second. See `workouts/README.md`. Two heart-rate tests (steady state and lag) are in the reference list under *Trainer tests*: checklist in `workouts/TESTS.md`. Test: `node tests/check_workouts.mjs`.
 
 ## Heart rate for Strava's older rides
 
@@ -123,6 +123,10 @@ Joining several pieces needs **ffmpeg** once: `brew install ffmpeg`. A single pi
 ## HR response panel
 
 Each clear power step (≥ 40 W, held for a minute) gets a fit of the next 2 minutes of heart rate to a first-order response with a dead time: delay, then time constant τ. This is the simple form of the delay and response times in de Leeuw et al. 2025 (see the project's LITERATURE.md). Power drops also give the 60-s HR recovery. The panel shows medians of the fits with R² ≥ 0.8.
+
+## Heart-rate lag over many rides
+
+`node hr-lag/hr-lag.mjs` looks at the same places on a road you ride often, across all rides in `~/Rides`, and reports how fast the heart rate follows the power there (delay + time constant) and how noisy that number is. See [`hr-lag/README.md`](hr-lag/README.md). Test: `node tests/check_hrlag.mjs`.
 
 ## Hosting and riding outside
 
