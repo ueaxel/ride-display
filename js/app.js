@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '79 · 261202_2252 (trainer tests in the reference list)';
+export const APP_VERSION = '81 · 261203_1521 (one reconnect loop per sensor)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -737,9 +737,12 @@ function resync() {
   render();
 }
 
+const connecting = new Set();                     // a second tap must not start a second connection
 async function bt(key, connect, btn, onData, showAll = false) {
   if (!bluetoothAvailable()) { banner('Bluetooth needs Chrome and an https:// address (Android, Mac or Windows; not iPhone).'); return; }
   if (links[key]) { links[key].close(); links[key] = null; btn.dataset.state = 'off'; btn.textContent = btn.dataset.label; return; }
+  if (connecting.has(key)) return;
+  connecting.add(key);
   try {
     banner('');
     links[key] = await connect(onData, s => { btn.dataset.state = s; }, showAll);
@@ -749,7 +752,7 @@ async function bt(key, connect, btn, onData, showAll = false) {
     btn.dataset.state = 'off';
     links[key] = null;
     if (e.name !== 'NotFoundError') banner(`${btn.textContent}: ${e.message} — make sure no other device (watch, phone, trainer app) is using it over Bluetooth, then tap again.`);
-  }
+  } finally { connecting.delete(key); }
 }
 
 function toggleGps() {
