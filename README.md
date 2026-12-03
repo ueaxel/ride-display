@@ -36,7 +36,7 @@ Wear both a Polar H10 and an HRM 200 (or any two straps). Connect the first with
 
 ## Heart rate for Strava's older rides
 
-Strava's archive has no heart rate in the `.gpx` files of rides that did not come from a Garmin, although Strava shows it. `strava-streams/` fetches the heart rate (and power, cadence) from Strava through your own API app and writes `.fit` files into `~/Rides/strava-streams` for Ride Compare. See `strava-streams/README.md`. Test: `node tests/check_strava.mjs`.
+Strava's archive has no heart rate in the `.gpx` files of rides that did not come from a Garmin. If a Fitbit recorded it, `takeout-hr/` joins the heart rate from a Google Takeout export to those rides (test: `node tests/check_takeout.mjs`). If Strava itself has it, `strava-streams/` (needs a Strava subscription for the API) fetches the heart rate (and power, cadence) from Strava through your own API app and writes `.fit` files into `~/Rides/strava-streams` for Ride Compare. See `strava-streams/README.md`. Test: `node tests/check_strava.mjs`.
 
 ## Ride Compare (looking back at all rides)
 

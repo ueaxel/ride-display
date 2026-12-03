@@ -1,5 +1,7 @@
 # Heart rate (power, cadence) from Strava for your older rides
 
+**Needs a paid Strava subscription:** since June 2026 Strava's API is not open to free accounts. For heart rate that was recorded by a Fitbit, see `takeout-hr/` instead.
+
 Strava's data archive holds the rides that did not come from a Garmin as `.gpx` files **without heart rate**,
 even when Strava itself shows a heart-rate graph for them. This tool asks Strava for the recorded streams of those
 rides (through your own Strava API app) and writes each ride as a `.fit` file with heart rate, power, cadence,
