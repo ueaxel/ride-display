@@ -124,6 +124,7 @@ export function buildFit(S, { indoor = true } = {}) {
     [[0, 'Alpha1', ''], [1, 'Artifacts', '%']].forEach(([num, name, units]) => w.rawMessage(8, 206, [[0, 1, 0x02], [1, 1, 0x02], [2, 1, 0x02], [3, 16, 0x07], [8, 8, 0x07]], cat(Uint8Array.from([0, num, 0x88]), str(name, 16), str(units, 8))));
   }
   w.define(2, 20, [[253, 'u32'], [0, 's32'], [1, 's32'], [2, 'u16'], [3, 'u8'], [4, 'u8'], [5, 'u32'], [6, 'u16'], [7, 'u16']], hasAlpha ? [[0, 4], [1, 4]] : []);
+  const far = i => S.ridden?.[i] ?? S.dist[i];        // distance ridden (S.dist is the position along a reference route)
   let last = t0;
   for (let i = 0; i < n; i++) {
     const ts = Math.max(last + 1, fitTime(S.wall[i]));
@@ -134,7 +135,7 @@ export function buildFit(S, { indoor = true } = {}) {
     w.data(2, {
       253: ts, 0: semicircles(lat(i)), 1: semicircles(lon(i)),
       2: alt(i) != null ? (alt(i) + 500) * 5 : null,
-      3: S.hr[i] > 0 ? S.hr[i] : null, 4: S.cad[i], 5: S.dist[i] * 100, 6: S.speed[i] * 1000,
+      3: S.hr[i] > 0 ? S.hr[i] : null, 4: S.cad[i], 5: far(i) * 100, 6: S.speed[i] * 1000,
       7: S.power[i],
     }, hasAlpha ? [S.alpha1[i] ?? null, S.rrArt?.[i] == null ? null : S.rrArt[i] * 100] : null);
     for (let k = 0; k < (S.rr?.[i]?.length || 0); k += 5) w.hrv(S.rr[i].slice(k, k + 5));   // R-R intervals of this second
@@ -147,9 +148,9 @@ export function buildFit(S, { indoor = true } = {}) {
   const max = a => { const v = vals(a); return v.length ? Math.max(...v) : null; };
   const pw = S.power.map(v => v ?? 0);
   const sum = {
-    start: t0, elapsedMs: (last - t0) * 1000, timerMs: n * 1000, distCm: (S.dist[n - 1] || 0) * 100,
+    start: t0, elapsedMs: (last - t0) * 1000, timerMs: n * 1000, distCm: (far(n - 1) || 0) * 100,
     avgHr: avg(S.hr), maxHr: max(S.hr), avgP: indoor || vals(pw).length ? pw.reduce((a, b) => a + b, 0) / n : null,
-    maxP: max(pw), avgCad: avg(S.cad), maxCad: max(S.cad), avgSpd: (S.dist[n - 1] || 0) / n * 1000, maxSpd: max(S.speed) * 1000,
+    maxP: max(pw), avgCad: avg(S.cad), maxCad: max(S.cad), avgSpd: (far(n - 1) || 0) / n * 1000, maxSpd: max(S.speed) * 1000,
   };
   const sport = 2, sub = virtual ? 58 : indoor ? 6 : 7;   // cycling; virtual_activity / indoor_cycling / road
   // lap

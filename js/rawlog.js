@@ -55,9 +55,15 @@ export class RawLog {
   // Polar H10 ECG: a frame of µV samples at fs Hz, last sample = now (back-dated like wave())
   ecg(samples, fs, at = Date.now()) {
     if (!this.on || !samples.length) return;
-    const n = samples.length, t0 = at - this.rec.start, c = COLS.indexOf('ecg_uv');
+    const n = samples.length, c = COLS.indexOf('ecg_uv'), step = 1000 / fs;
+    let first = at - this.rec.start - (n - 1) * step;
+    // frames can arrive bunched together: never start before the previous frame ended, or the CSV
+    // (sorted by time) mixes the two frames' samples. A difference of seconds is a new start.
+    const next = this.ecgLast == null || this.ecgRec !== this.rec ? null : this.ecgLast + step;
+    if (next != null && first < next && next - first < 2000) first = next;
+    this.ecgLast = first + (n - 1) * step; this.ecgRec = this.rec;
     samples.forEach((v, i) => {
-      this.rec.t.push(Math.max(0, Math.round(t0 - (n - 1 - i) * 1000 / fs))); this.rec.col.push(c); this.rec.val.push(v);
+      this.rec.t.push(Math.max(0, Math.round(first + i * step))); this.rec.col.push(c); this.rec.val.push(v);
     });
   }
 
