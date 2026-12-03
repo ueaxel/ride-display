@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '78 · 261202_2202 (trainer tests in the reference list)';
+export const APP_VERSION = '79 · 261202_2252 (trainer tests in the reference list)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -458,7 +458,7 @@ function renderTrainer(t, you, ghost, gapM, gapS, hr) {
   $('fixedRow').style.display = ctlMode === 'fixed' ? 'flex' : 'none';
   $('fixedW').textContent = `${fixedW} W`;
   $('tHrRef').textContent = rh ? `ghost ${Math.round(rh)} bpm` : '';
-  $('tSpeedRef').textContent = ref && you != null ? `ghost ${ref.at('v', you).toFixed(1)} km/h` : 'km/h on the route';
+  $('tSpeedRef').textContent = ref && you != null ? `ghost ${ref.speedIcon}${ref.at('v', you).toFixed(1)} km/h` : 'km/h on the route';
   $('tDistRef').textContent = ref ? `of ${(ref.total / 1000).toFixed(2)} km` + (you != null && Math.abs(you - ridden) > 50 ? ` · ridden ${(ridden / 1000).toFixed(2)}` : '') : 'km';
   const g = $('tGap');
   if (ref && finished) {
@@ -526,7 +526,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
   const sp = last(S.speed);
   $('gSpeedLabel').textContent = free ? 'Average km/h' : 'Speed km/h';
   $('gSpeed').textContent = free ? (t > 0 ? ((last(S.ridden) ?? 0) / t * 3.6).toFixed(1) : '–') : sp != null && running ? (sp * 3.6).toFixed(1) : '–';
-  $('gSpeedRef').textContent = ref && you != null ? `ghost ${ref.at('v', you).toFixed(1)}` + (ref.hasPower ? ` · ${Math.round(ref.at('p', you))} W` : '') : '';
+  $('gSpeedRef').textContent = ref && you != null ? `ghost ${ref.speedIcon}${ref.at('v', you).toFixed(1)}` + (ref.hasPower ? ` · ${Math.round(ref.at('p', you))} W` : '') : '';
   $('gTime').textContent = fmtTime(t);
   const cadNow = Date.now() - live.tCad < 3000 ? live.cadSensor : null;
   $('gCad').textContent = links.cad ? `${cadNow ?? '–'} rpm` : '';
@@ -1560,7 +1560,7 @@ video = initVideoScreen({
   // position now, between the 1-s ticks (smooth video)
   posNow() { return live.moving && running && !finished ? pos + (live.speedNow || 0) * Math.min(1.5, (Date.now() - lastTickAt) / 1000) : pos; },
   get braking() { return braking; }, workVsGhost, teamAt: () => (ref ? teamAt(clock.seconds) : []),
-  switchRef, jumpGhostTo, get replaying() { return !!replay; }, render: () => render(), banner, $, fmtTime, sign, gapClass, avgLast, last,
+  setMode, switchRef, jumpGhostTo, get replaying() { return !!replay; }, render: () => render(), banner, $, fmtTime, sign, gapClass, avgLast, last,
 });
 newRide();
 if (refs.length && store.get('refIndex', 0) >= 0) selectRef(Math.max(0, Math.min(refs.length - 1, store.get('refIndex', 0))));

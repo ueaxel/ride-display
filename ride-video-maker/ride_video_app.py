@@ -50,7 +50,7 @@ def pick(kind):
     """The Mac's own Open dialog (osascript)."""
     if sys.platform != 'darwin':
         raise ValueError('Type the folder path instead (the dialog only works on a Mac).')
-    script = ('POSIX path of (choose folder with prompt "Folder with the ride (.fit) and the GoPro files")'
+    script = ('POSIX path of (choose folder with prompt "Folder with GoPro originals and optional watch FIT")'
               if kind == 'folder' else 'POSIX path of (choose file with prompt "The ride (.fit)" of type {"fit", "FIT"})')
     r = subprocess.run(['osascript', '-e', script], capture_output=True, text=True)
     return r.stdout.strip() or None
@@ -71,18 +71,20 @@ def run_process(command):
 
 
 def work(folder, fit, outputs, reuse, quality='small', upload=False, title=None,
-         yaw=180, pitch=25, fov=120):
+         yaw=180, pitch=25, fov=120, camera_route=False):
     job.update(running=True, log=[], outputs=[], error=None)
     try:
         folder = Path(folder)
         if 'preview' in outputs:
             from make_ride_preview import preview_sources
             source = folder / reuse if reuse else folder
-            preview, _, _ = preview_sources(source, fit)
+            preview, _, _ = preview_sources(source, fit, camera_route=True) if camera_route else preview_sources(source, fit)
             run_tool_preview = [sys.executable, '-u', str(HERE / 'make_ride_preview.py'), str(source),
                                 '--yaw', str(yaw), '--pitch', str(pitch), '--fov', str(fov)]
             if fit:
                 run_tool_preview += ['--fit', fit]
+            if camera_route:
+                run_tool_preview += ['--camera-route']
             run_process(run_tool_preview)
             job['outputs'].append({'kind': 'preview', 'path': str(preview),
                                    'mb': round(preview.stat().st_size / 1e6)})
@@ -95,7 +97,8 @@ def work(folder, fit, outputs, reuse, quality='small', upload=False, title=None,
             job['log'].append(f'Using the ride video already made: {reuse}')
         else:
             job['log'].append('Step 1: putting the ride and the GoPro videos together (full size) …')
-            run_tool([str(folder)] + (['--fit', fit] if fit else []))
+            run_tool([str(folder)] + (['--fit', fit] if fit and not camera_route else [])
+                     + (['--camera-route'] if camera_route else []))
             made = [p for p in folder.glob('RideVideo_*.mp4') if p.name not in before and not COPY.search(p.name)
                     and '.partial' not in p.name]
             if not made:
@@ -199,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
                     job.update(running=True, log=[], outputs=[], error=None)
                     threading.Thread(target=work, args=(folder, q.get('fit'), outs, q.get('reuse'),
                                                         q.get('quality', 'small'), bool(q.get('upload')), q.get('title'),
-                                                        yaw, pitch, fov),
+                                                        yaw, pitch, fov, bool(q.get('cameraRoute'))),
                                      daemon=True).start()
                 return self.send(200, {'ok': True})
             if self.path == '/reveal' and sys.platform == 'darwin':
@@ -234,15 +237,17 @@ pre { background: #0b1014; border: 1px solid var(--line); border-radius: 8px; pa
 code { background: #0b1014; padding: 1px 5px; border-radius: 5px; font-size: 12.5px; word-break: break-all; }
 </style></head><body><main>
 <h1>Ride Video Maker</h1>
-<p class="sub">A ride (.fit) and the GoPro videos recorded during it → one ride video for Ride Display. Runs on this computer.</p>
+<p class="sub">GoPro videos, with a watch ride or the camera's GPS → one ride video for Ride Display. Runs on this computer.</p>
 
 <section><h2><span>1</span>The ride folder</h2>
   <div class="row"><input id="folder" type="text" placeholder="/Users/you/dev/garmin/my ride"><button id="pickFolder">Choose…</button><button id="scan">Look</button></div>
-  <div id="found" class="muted" style="margin-top:10px">Choose the folder that holds the watch's .fit and the GoPro files (GS01….360 / GX01….MP4).</div>
+  <div id="found" class="muted" style="margin-top:10px">Choose the folder with GoPro originals (GS01….360 / GX01….MP4). A watch .fit is optional for motorcycle recordings with GPS.</div>
+  <div class="row" style="margin-top:10px"><label>Route source <select id="routeSource"><option value="auto">Watch FIT, or camera GPS if no FIT</option><option value="camera">Motorcycle — GoPro GPS</option></select></label></div>
+  <p class="muted">Motorcycle routes keep the recorded ghost speed, marked 🏍. Your cycling power sets your progress and the road slope sets resistance.</p>
 </section>
 
 <section><h2><span>2</span>What to make</h2>
-  <label class="opt"><input type="checkbox" id="oPreview"><div><b>Quick preview</b><span class="muted">Wide forward view, 854 × 480, 8 fps. Watch in a normal video player and note start/end times. Includes video covered by the FIT; camera-off gaps are skipped.</span></div></label>
+  <label class="opt"><input type="checkbox" id="oPreview"><div><b>Quick preview</b><span class="muted">Wide forward view, 854 × 480, 8 fps. Watch in a normal video player and note start/end times. Includes video covered by the route; camera-off gaps are skipped.</span></div></label>
   <div id="previewOpts" class="row" style="display:none; margin:8px 0"><label>Forward ° <input id="previewYaw" type="number" min="-180" max="180" value="180"></label><label>Look up ° <input id="previewPitch" type="number" min="-89" max="89" value="25"></label><label>Field of view ° <input id="previewFov" type="number" min="60" max="150" value="120"></label></div>
   <label class="opt"><input type="checkbox" id="oFull" checked><div><b>Full size</b><span class="muted">Best quality, for riding on this Mac or the tablet. Several GB.</span></div></label>
   <label class="opt"><input type="checkbox" id="oStream"><div><b>Streaming</b><span class="muted">For Cloudflare, to share as a link.</span>
@@ -297,7 +302,7 @@ async function look() {
   const fits = r.fits.length > 1 ? `<div class="row" style="margin-top:6px">Ride: <select id="fit">${r.fits.map(f => `<option>${esc(f)}</option>`).join('')}</select></div>` : '';
   $('found').innerHTML = `<b>${r.fits.length}</b> ride file${r.fits.length === 1 ? '' : 's'} (.fit), <b>${r.gopro.length}</b> GoPro video${r.gopro.length === 1 ? '' : 's'}` +
     (r.gopro.length ? `<ul>${r.gopro.map(g => `<li>${esc(g.name)} <span class="muted">${g.gb} GB</span></li>`).join('')}</ul>` : '') + fits +
-    (!r.fits.length && !full.length ? '<div class="err">No .fit in this folder: copy the ride from the watch or Garmin Connect here.</div>' : '') +
+    (!r.fits.length && r.gopro.length ? '<div>Using camera GPS for a motorcycle route; no watch FIT is needed. Originals must contain a usable 3D GPS track.</div>' : '') +
     (!r.gopro.length && !full.length ? '<div class="err">No GoPro originals (GS01….360, GX01….MP4) in this folder.</div>' : '');
   $('reuseBox').style.display = full.length ? '' : 'none';
   $('reuseBox').innerHTML = full.length ? `<label><input type="checkbox" id="reuse" checked> Already made: use <select id="reuseFile">${full.map(v => `<option>${esc(v.name)}</option>`).join('')}</select> (skips putting it together again)</label>` : '';
@@ -305,7 +310,7 @@ async function look() {
 }
 function outputs() { return [['oFull', 'full'], ['oStream', 'stream'], ['oPhone', 'phone'], ['oPreview', 'preview']].filter(([id]) => $(id).checked).map(([, k]) => k); }
 function update() {
-  const ok = info && outputs().length && (($('reuse') && $('reuse').checked) || (info.fits.length && info.gopro.length));
+  const ok = info && outputs().length && (($('reuse') && $('reuse').checked) || info.gopro.length);
   $('go').disabled = !ok || running;
 }
 ['oFull', 'oStream', 'oPhone', 'oPreview'].forEach(id => $(id).onchange = () => {
@@ -337,7 +342,8 @@ $('go').onclick = async () => {
   const quality = document.querySelector('input[name=q]:checked').value;
   const r = await post('/run', { folder: info.folder, fit: $('fit') ? $('fit').value : null, outputs: outputs(), reuse,
     quality, upload: $('oStream').checked && $('oUpload').checked, title: $('title').value.trim() || null,
-    yaw: Number($('previewYaw').value), pitch: Number($('previewPitch').value), fov: Number($('previewFov').value) });
+    yaw: Number($('previewYaw').value), pitch: Number($('previewPitch').value), fov: Number($('previewFov').value),
+    cameraRoute: $('routeSource').value === 'camera' });
   if (r.error) { $('state').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
   running = true; update(); $('outs').innerHTML = ''; $('log').style.display = ''; $('shareBox').style.display = 'none'; poll();
 };

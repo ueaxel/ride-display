@@ -180,27 +180,36 @@ def gpmf(data, p=0, end=None, scal=None, out=None):
                 scal = list(struct.unpack(f'>{n // struct.calcsize(fmt)}{fmt}', body))
                 out['_scal'] = scal
         elif key == 'GRAV' and typ == 's':
-            sc = (out.get('_scal') or [1])[0] or 1
+            sc = (scal or [1])[0] or 1
             vals = struct.unpack(f'>{n // 2}h', body)
             out['GRAV'] = [(vals[i] / sc, vals[i + 1] / sc, vals[i + 2] / sc) for i in range(0, len(vals) - 2, 3)]
         elif key == 'GPSU':
             out['GPSU'] = body.decode('latin1', 'replace')
         elif key == 'GPSF':
             out['GPSF'] = struct.unpack('>I', body[:4])[0]
+        elif key == 'GPSP':
+            out['GPSP'] = struct.unpack('>H', body[:2])[0] / 100
         elif key == 'GPS5' and typ == 'l':
-            sc = out.get('_scal') or [1] * 5
+            sc = scal or [1] * 5
             vals = struct.unpack(f'>{n // 4}i', body)
             out['GPS5'] = [(vals[i] / sc[0], vals[i + 1] / sc[1]) for i in range(0, len(vals) - 4, 5)]
+            out['GPS5Full'] = [tuple(vals[i + j] / (sc[j] or 1) for j in range(5))
+                               for i in range(0, len(vals) - 4, 5)]
         elif key == 'GPS9':
             # lat, lon, alt, speed2d, speed3d, days since 2000, seconds of day, DOP, fix
-            sc = out.get('_scal') or [1] * 9
-            rows = []
+            sc = scal or [1] * 9
+            rows, full = [], []
             for i in range(0, n - size + 1, size):
                 lat, lon = struct.unpack('>ii', body[i:i + 8])
                 days, secs = struct.unpack('>iI', body[i + 20:i + 28])
                 fix = struct.unpack('>H', body[i + 30:i + 32])[0] if size >= 32 else 3
                 rows.append((lat / sc[0], lon / sc[1], days / sc[5], secs / sc[6], fix))
+                alt, speed, _ = struct.unpack('>iii', body[i + 8:i + 20])
+                dop = struct.unpack('>H', body[i + 28:i + 30])[0]
+                full.append((lat / sc[0], lon / sc[1], alt / sc[2], speed / sc[3],
+                             dop / sc[7], fix))
             out['GPS9'] = rows
+            out['GPS9Full'] = full
         p += 8 + ((n + 3) & ~3)
     return out
 
@@ -391,7 +400,7 @@ def gopro_key(name):
     return (m.group(3), int(m.group(2))) if m else None
 
 
-def plan(folder, fit_choice=None):
+def plan(folder, fit_choice=None, camera_route=False):
     files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith(('.', '_claude', '_ridevideo')))
     fits = [p for p in files if p.suffix.lower() == '.fit' and not p.name.startswith('RideDisplay_')]
     originals = [p for p in files if gopro_key(p.name)]
@@ -432,6 +441,13 @@ def plan(folder, fit_choice=None):
             continue
         pc['video'] = match[0]
         pc['vinfo'] = export_info.pop(match[0])
+    # Without a watch recording, the original camera GPS supplies the route.
+    if camera_route or (not fits and not fit_choice):
+        from camera_route import make_camera_ride
+        ride, used = make_camera_ride(folder, pieces)
+        say(f'Motorcycle route: {ride["distance"] / 1000:.2f} km from GoPro GPS; '
+            'the ghost keeps the recorded speed. No cycling power is inferred.')
+        return ride, used
     # which ride
     rides = [read_fit(p) for p in fits]
     if fit_choice:
@@ -528,6 +544,8 @@ def build(folder, ride, used, dry_run=False):
             'fit': base64.b64encode(ride['data']).decode(), 'segments': segs,
             'made': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
             'width': used[0]['vinfo']['width'], 'height': used[0]['vinfo']['height']}
+    if ride.get('vehicle'):
+        meta.update(vehicle=ride['vehicle'], source='gopro-gps', gps=ride['gps'])
     if any(grav):
         # camera's gravity direction per 1/hz s of the video (GoPro axes), for the
         # app to keep the horizon level; null where unknown (e.g. a GoPro Player export)
@@ -762,21 +780,30 @@ def main():
         for f in files:
             make_phone(f, stream='--stream' in sys.argv, quality='good' if '--good' in sys.argv else 'small')
         return
-    argv, fit, rest = sys.argv[1:], None, []
+    argv, fit, output_dir, rest = sys.argv[1:], None, None, []
     i = 0
     while i < len(argv):
         if argv[i] == '--fit' and i + 1 < len(argv):
             fit = argv[i + 1]
             i += 2
             continue
+        if argv[i] == '--output-dir' and i + 1 < len(argv):
+            output_dir = Path(argv[i + 1]).expanduser().resolve()
+            i += 2
+            continue
         if not argv[i].startswith('--'):
             rest.append(argv[i])
         i += 1
     folder = (Path(rest[0]).expanduser() if rest else Path.cwd()).resolve()
-    ride, used = plan(folder, fit)
+    try:
+        ride, used = plan(folder, fit, camera_route='--camera-route' in sys.argv)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     if not used:
         raise SystemExit('None of the GoPro recordings overlaps the ride.')
-    build(folder, ride, used, dry_run='--dry-run' in sys.argv)
+    if output_dir and '--dry-run' not in sys.argv:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    build(output_dir or folder, ride, used, dry_run='--dry-run' in sys.argv)
 
 
 if __name__ == '__main__':
