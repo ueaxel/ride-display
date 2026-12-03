@@ -1,0 +1,13 @@
+{
+  "rides": "~/Rides",
+  "since": "2026-01-01",
+  "reference": "~/Rides/a-ride-along-the-whole-road.fit",
+  "km": 10,
+  "massKg": 85,
+  "extraFiles": [],
+  "spots": [
+    { "group": "pedalled, gentle to steep", "name": "first climb", "km": 2.0, "dir": 1, "pedal": true },
+    { "group": "pedalled, steep to gentle", "name": "easing grade", "km": 4.0, "dir": -1, "pedal": true },
+    { "group": "coasting", "name": "top of the hill", "km": 6.0, "dir": -1, "pedal": false }
+  ]
+}

@@ -122,6 +122,10 @@ Joining several pieces needs **ffmpeg** once: `brew install ffmpeg`. A single pi
 
 Each clear power step (≥ 40 W, held for a minute) gets a fit of the next 2 minutes of heart rate to a first-order response with a dead time: delay, then time constant τ. This is the simple form of the delay and response times in de Leeuw et al. 2025 (see the project's LITERATURE.md). Power drops also give the 60-s HR recovery. The panel shows medians of the fits with R² ≥ 0.8.
 
+## Heart-rate lag over many rides
+
+`node hr-lag/hr-lag.mjs` looks at the same places on a road you ride often, across all rides in `~/Rides`, and reports how fast the heart rate follows the power there (delay + time constant) and how noisy that number is. See [`hr-lag/README.md`](hr-lag/README.md). Test: `node tests/check_hrlag.mjs`.
+
 ## Hosting and riding outside
 
 The live copy is at **https://ueaxel.github.io/ride-display/**, published from the public repo `ueaxel/ride-display`, which holds a copy of this folder. Web Bluetooth and GPS only work on an `https://` page in Chrome (Android, Mac, Windows; not iPhone).
