@@ -20,4 +20,18 @@ const hr = lines.find(l => l.split(',')[7] === '63').split(',');
 check('HR + RR on one row', [hr[0], hr[8]], ['1.500', '0.95']);
 const ts = lines.slice(1).map(l => +l.split(',')[0]);
 check('rows in time order', ts.every((t, i) => !i || t >= ts[i - 1]), true);
+// after a reload: a recent running recording carries on, a stale one does not (no accumulating)
+for (const [age, want] of [[60e3, true], [2 * 3600e3, false]]) {
+  const stored = { start: Date.now() - age - 5000, t: [5000], col: [5], val: [63], on: true };
+  globalThis.indexedDB = { open() {
+    const req = {};
+    const get = () => { const q = {}; queueMicrotask(() => { q.result = stored; q.onsuccess(); }); return q; };
+    req.result = { transaction() { const tx = { objectStore: () => ({ get, put() { queueMicrotask(() => tx.oncomplete()); } }) }; return tx; } };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  } };
+  const s = new RawLog(); await s.restore(); clearInterval(s.saveTimer);
+  check(`reload after ${age / 60e3} min: running`, s.on, want);
+  check('  data still there to save', s.count, 1);
+}
 process.exit(fails ? 1 : 0);

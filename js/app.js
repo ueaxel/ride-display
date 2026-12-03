@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '76 · 261202_1933 (handlebar: track on top, wider α1 graph, gap resets at 20 s)';
+export const APP_VERSION = '77 · 261202_1945 (saving the raw CSV ends the recording)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -1349,6 +1349,8 @@ function saveRaw() {
   a.href = URL.createObjectURL(new Blob([csv], { type: 'application/octet-stream' })); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 600000);
+  if (raw.on) raw.stop();   // saving ends the recording: the next one starts empty (this one can be saved again until then)
+  rawStatus();
 }
 $('oxRec').onclick = $('mRaw').onclick = toggleRaw;
 $('oxRawSave').onclick = $('mRawSave').onclick = saveRaw;
