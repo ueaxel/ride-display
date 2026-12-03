@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '77 · 261202_1945 (saving the raw CSV ends the recording)';
+export const APP_VERSION = '78 · 261202_2202 (trainer tests in the reference list)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -848,6 +848,11 @@ function fillRefList() {
     routes.forEach((r, i) => { const o = document.createElement('option'); o.value = 'route:' + i; o.textContent = '＋ ' + r.name; o.title = r.note || ''; g.appendChild(o); });
     sel.appendChild(g);
   }
+  if (tests.length) {
+    const g = document.createElement('optgroup'); g.label = 'Trainer tests (built in)';
+    tests.forEach((t, i) => { const o = document.createElement('option'); o.value = 'test:' + i; o.textContent = '＋ ' + t.name; o.title = t.note || ''; g.appendChild(o); });
+    sel.appendChild(g);
+  }
   sel.value = String(Math.max(-1, Math.min(refs.length - 1, store.get('refIndex', 0))));
 }
 
@@ -867,6 +872,26 @@ async function loadRoute(i) {
     const res = await fetch('routes/' + encodeURIComponent(r.file));
     if (!res.ok) throw new Error(`Could not load ${r.file} (offline?).`);
     await loadRefFile(new File([await res.blob()], r.file));
+  } catch (e) { $('refInfo').innerHTML = `<span class="err">${e.message}</span>`; fillRefList(); }
+}
+
+// Trainer tests that come with the app (workouts/index.json + .fit files):
+// the ride is named as listed and its reminder is shown in the dialog.
+let tests = [];
+fetch('workouts/index.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : []).then(list => {
+  tests = Array.isArray(list) ? list : [];
+  if ($('dlgRef').open) fillRefList();
+}).catch(() => {});
+
+async function loadTest(i) {
+  const t = tests[i];
+  if (!t) return;
+  $('refInfo').textContent = `Loading ${t.name}…`;
+  try {
+    const res = await fetch('workouts/' + encodeURIComponent(t.file));
+    if (!res.ok) throw new Error(`Could not load ${t.file} (offline?).`);
+    $('refUntil').value = '';                    // a test is always ridden whole
+    await loadRefFile(new File([await res.blob()], t.name + '.fit'));
   } catch (e) { $('refInfo').innerHTML = `<span class="err">${e.message}</span>`; fillRefList(); }
 }
 
@@ -894,6 +919,8 @@ function showTurnBacks() {
 function showRefInfo(extra = '') {
   const el = $('refInfo');
   if (!ref) { el.textContent = extra; return; }
+  const test = tests.find(t => t.name === ref.name);
+  if (test) extra = `<b>Before you start:</b> ${test.note}` + (extra ? `<br>${extra}` : '');
   const P = ref.prof;
   const pw = ref.hasPower ? Math.round(P.p.reduce((a, b) => a + b, 0) / P.p.length) : null;
   el.innerHTML = `<b>${ref.name}</b>: ${(ref.total / 1000).toFixed(2)} km, ${fmtTime(ref.totalTime)} moving` +
@@ -1412,7 +1439,7 @@ $('mCsv').onclick = saveCsv;
 $('btnFit').onclick = $('mFit').onclick = saveFit;
 $('btnRef').onclick = () => { fillRefList(); showRefInfo(); $('refWatts').value = store.get('gpxWatts', 160); $('dlgRef').showModal(); };
 $('refClose').onclick = () => $('dlgRef').close();
-$('refList').onchange = e => { const v = e.target.value; if (v.startsWith('route:')) loadRoute(+v.slice(6)); else selectRef(+v); };
+$('refList').onchange = e => { const v = e.target.value; if (v.startsWith('route:')) loadRoute(+v.slice(6)); else if (v.startsWith('test:')) loadTest(+v.slice(5)); else selectRef(+v); };
 $('refFile').onchange = e => e.target.files[0] && loadRefFile(e.target.files[0]);
 $('refStreets').onclick = () => getStreets();
 $('refDelete').onclick = () => {

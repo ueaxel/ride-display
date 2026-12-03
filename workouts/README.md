@@ -22,6 +22,15 @@ at 80 W. DFA α1 needs about two minutes of steady beats to settle, so the steps
 and stop when α1 is clearly below 0.5 or you are done. Afterwards the app's α1-against-power plot gives the watts where α1
 falls through 0.75 and 0.5 (your two thresholds). Do it fresh, not after a hard day, and repeat every few weeks.
 
+## Heart rate against power, and its lag
+
+Both are in the app's reference list under *Trainer tests* (listed in `index.json`). Follow the checklist in [`TESTS.md`](TESTS.md).
+
+- `HR_steady_110-190W_up_down.fit` (65 min): 10 min at 100 W, then 110, 130, 150, 170, 190 W and back down, 5 min each, 5 min at 90 W. Take the heart rate of the last 1 to 2 minutes of each step and average the up and the down value at each wattage: that cancels much of the drift. 190 W is held for 10 minutes in the middle. The 20 W steps are too small for the app's HR response panel.
+- `HR_lag_120-200W_5x3min.fit` (45 min): 10 min at 120 W, then 5 times 3 min at 200 W and 3 min at 120 W, 5 min at 100 W. For the HR response panel.
+
+Stay below your second threshold (α1 clearly above 0.5, better around 0.75 or higher); change the watts if needed. Keep fan, room temperature and time of day the same each time.
+
 ## Make your own
 
 ```
