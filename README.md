@@ -24,6 +24,8 @@ Why it works this way: [ADR 0001](documentation/adr/0001-ant-live-reader.md). Te
 
 The [`ride-video-maker`](ride-video-maker/) folder has the tool that turns a ride's .fit file and the GoPro files recorded during it into one video for the video screen: GPS time sync, GoPro MAX .360 → 360° conversion with horizon levelling, chapters joined. It runs on your own computer (Mac: double-click; anywhere: Python 3 + ffmpeg). See its [README](ride-video-maker/README.md).
 
+Motorcycle recordings can use **GoPro GPS alone**, without a watch FIT. The ghost retains its original recorded speed, marked 🏍, while your trainer power controls your cycling progress and route slope controls resistance. Save FIT retains your measured power, virtual cycling speed and route position. See [motorcycle import](ride-video-maker/README.md#motorcycle-recordings-without-a-watch-fit) for GPS requirements and camera support.
+
 ## Reference ride
 
 Tap the purple reference button and pick the original ride's `.fit` file, or the `.zip` you get from Garmin Connect → activity → ⚙ → *Export Original*, without unzipping it. This is the same file you drag into `Make Ride Repro Reference.command`. The page builds the same profile as `tools/make_reference.py`. If the ride has no power, it estimates power the same way `tools/estimate_power.py` does. Optional: *use the ride only up to … km*. The page keeps up to 6 references on the device.
@@ -58,13 +60,13 @@ When you load a reference, the page also downloads the streets within about 500 
 - **Save CSV** (or ☰ → Save CSV) saves every second of the ride, plus the fitted power steps.
 - ☰ → **Demo data** fills the screen with simulated data so you can try it without sensors.
 
-## Video screen (Mac)
+## Video screen (computer or tablet)
 
 **1. Prepare the videos (once per ride).** GoPro MAX `.360` files can't play in a browser. In **GoPro Player** on the Mac, export each as a **360° (equirectangular) MP4**. 4K H.264 is the safe choice; 5.6K or HEVC also play in Chrome on recent Macs. A normal flat video (or a reframed 16:9 export) works too and is lighter for the tablet.
 
 **2. Put each video and the watch's .fit of the same ride in one folder.** You can also use the .zip from Garmin Connect *Export Original*. One ride can have several videos (GoPro splits long recordings), and every video becomes its own clip.
 
-**3. Open it.** In Chrome: ☰ → **Video screen**, then **Clips** → **Choose video folder…**. Next time, use **Open last folder**. The app pairs each video with the ride that was being recorded when the video started. Camera clocks often save local time as if it were UTC, so the app also tries the ride's time zone. If no time matches, it pairs a video with a ride of the same file name. Streets are downloaded for each clip once (online).
+**3. Open it.** For a `RideVideo_….mp4`, tap **Open ride video** in the top bar or menu and choose that file. It opens directly in Video screen mode with the embedded route; no folder access or separate reference is needed. This is the normal path on Android tablets and phones. For older videos with a separate watch file, use **Clips → Older videos with a separate route file** and choose the video and matching FIT or ZIP together. Computer folder libraries remain under the collapsed **Computer folder library and separate video/FIT files** section. Streets are downloaded for each clip once (online).
 
 **4. Sync each clip once.** In Clips, tap **Sync**. Scrub the video (−10/−1/+1/+10 s, slider) to a spot you can recognise, such as a crossing, a bridge or a turn, then click that spot on the map. The offset is saved. Check a second spot to confirm. Until you've done this, the clip shows *sync not checked* and relies on the clocks.
 
@@ -85,7 +87,7 @@ When you load a reference, the page also downloads the streets within about 500 
 
 ## One ride video (automatic)
 
-`Make Ride Video.command` (in `dev/garmin`) turns a watch ride and the GoPro recordings made during it into **one file** with everything inside: `RideVideo_YYMMDD_HHMM.mp4`. In the app, pick that one file (Clips → pick files, or open the folder) and ride. No pairing, no sync.
+`Make Ride Video.command` (in `dev/garmin`) turns a watch ride and the GoPro recordings made during it into **one file** with everything inside: `RideVideo_YYMMDD_HHMM.mp4`. In the app, tap **Open ride video**, choose that one MP4, and ride. No pairing, no sync.
 
 1. Put in one folder: the watch ride's `.fit`, the GoPro **originals** as they come off the card (`GS01xxxx.360`, `GS02xxxx.360` … for the MAX; `GX01xxxx.MP4` … for a HERO), and for `.360` files the **full-length** 360° exports from GoPro Player (any names; they're matched to the originals by length, so don't trim them).
 2. Double-click `Make Ride Video.command` and choose the folder.

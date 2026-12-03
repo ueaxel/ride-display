@@ -283,7 +283,7 @@ export function buildProfile(records, step = 5) {
 }
 
 // Read a ride file and return its profile. untilKm cuts the ride short.
-export function profileFromFit(buffer, { untilKm = null, rider = RIDER, name = '' } = {}) {
+export function profileFromFit(buffer, { untilKm = null, rider = RIDER, name = '', vehicle = null } = {}) {
   let { records, events, riderKg, tz } = loadRide(buffer);
   if (untilKm) records = records.filter(r => r.dist <= untilKm * 1000);
   if (records.length < 2) throw new Error('Nothing left before that distance.');
@@ -292,7 +292,9 @@ export function profileFromFit(buffer, { untilKm = null, rider = RIDER, name = '
   // only trust power when a fair share of the riding has some.
   const riding = records.filter(r => (r.speed ?? 0) > 1).length;
   const realPower = records.filter(r => (r.power ?? 0) > 0).length >= Math.max(5, 0.25 * riding);
-  if (!realPower && records.some(r => r.alt !== null)) {
+  if (vehicle === 'motorcycle') {
+    for (const r of records) { r.power = null; r.hr = null; r.cadence = null; }
+  } else if (!realPower && records.some(r => r.alt !== null)) {
     for (const r of records) r.power = null;
     estimatePower(records, events, { ...rider, riderKg: rider.riderKg || riderKg || 76.5 });
     estimated = true;
@@ -300,6 +302,7 @@ export function profileFromFit(buffer, { untilKm = null, rider = RIDER, name = '
   const prof = buildProfile(records, 5);
   prof.name = name;
   prof.powerEstimated = estimated;
+  if (vehicle === 'motorcycle') { prof.vehicle = vehicle; prof.source = 'gopro-gps'; }
   prof.start = records[0].ts + 631065600;        // Unix seconds of the first record
   prof.duration = records[records.length - 1].ts - records[0].ts;
   prof.tz = tz;                                   // seconds east of UTC, if the file says
@@ -474,7 +477,8 @@ export function profilePower(P, rider = RIDER) {
 
 export class Reference {
   constructor(prof) {
-    if (prof.p && prof.v && !prof.p.some(x => x > 0)) {   // all-zero power (saved before the fix): estimate it
+    if (prof.vehicle === 'motorcycle') delete prof.p;
+    if (prof.vehicle !== 'motorcycle' && prof.p && prof.v && !prof.p.some(x => x > 0)) {   // all-zero power (saved before the fix): estimate it
       prof.p = profilePower(prof); prof.powerEstimated = true;
     }
     this.prof = prof;
@@ -487,6 +491,7 @@ export class Reference {
   get hasRoute() { return !!this.prof.x; }
   get hasPower() { return !!this.prof.p; }
   get hasAlt() { return !!this.prof.a; }
+  get speedIcon() { return this.prof.vehicle === 'motorcycle' ? '🏍 ' : ''; }
   at(key, dist) { const ys = this.prof[key]; return ys ? interp(this.d, ys, dist) : 0; }
   timeAt(dist) { return this.at('t', dist); }
   // Distance the original ride had covered after `t` seconds of moving time.

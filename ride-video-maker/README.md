@@ -8,7 +8,24 @@ Turns a bike ride into one video file for the [Ride Display](https://ueaxel.gith
   - **GoPro MAX** (360°): `GS01xxxx.360`, `GS02xxxx.360`, … (all chapters; `.LRV` / `.THM` can stay, they're ignored),
   - **GoPro HERO**: `GX01xxxx.MP4` / `GH01xxxx.MP4`, … (HERO6 and newer), or `GOPRxxxx.MP4`, `GP01xxxx.MP4`, … (HERO5 and older)
 
-**Out:** `RideVideo_YYMMDD_HHMM.mp4` in the same folder, with the ride and the timing inside. In Ride Display: open the video screen (`#video`), **Clips** → pick that one file.
+**Out:** `RideVideo_YYMMDD_HHMM.mp4` in the same folder, with the ride and the timing inside. In Ride Display: open the video screen (`#video`), **Open ride video** → choose that one file.
+
+## Motorcycle recordings without a watch FIT
+
+Put the original GoPro recordings in one folder. With no `.fit` present, Ride Video Maker builds the route directly from camera GPS. In the browser app, **Route source → Motorcycle — GoPro GPS** forces this mode even when a watch FIT is present. No cycling power is estimated from motorcycle speed.
+
+The ghost keeps the recording's original speed, with a small 🏍 immediately before its displayed speed. Your trainer power, rider/bike settings and road slope determine your virtual cycling speed. The video follows your location along the road, so 30 km/h cycling over a 90 km/h recording plays at about one-third speed. **Resistance → route slope** makes the trainer follow the elevation profile. **Save FIT** records your measured power and virtual speed with route coordinates and elevation.
+
+Camera GPS must have a consistent 3D fix. The importer discards unusable acquisition fixes, suppresses stationary GPS wander, rejects implausible jumps, and smooths altitude. Brief lower-precision elevation is interpolated between good fixes; a moving GPS gap longer than five seconds or a longer elevation-quality gap stops the import with a request for a separate GPS/FIT track. Camera GPS altitude is an approximation of road elevation, so inspect the profile before riding.
+
+Original MAX `.360` files are converted directly. MAX2 and Fusion still need a full-length equirectangular export as described under **Cameras**. Slowing a recording also slows traffic in the picture and reduces the number of distinct frames per second; very slow riding uses position-based frame updates.
+
+```sh
+python3 make_ride_video.py "/path/to/motorcycle recordings" --camera-route
+python3 make_ride_video.py "/path/to/motorcycle recordings" --camera-route --output-dir "/path/to/output"
+```
+
+`--output-dir` puts the result and conversion cache in a separate folder, leaving the source folder untouched. `--dry-run` reads GPS and reports the planned route without converting video. Camera-only quick previews work too; add `--camera-route` to `make_ride_preview.py` when a watch FIT is also present. Full-size, phone and streaming copies retain the recorded motorcycle ghost speed. The separate **share copy** export deliberately replaces original speed with a steady pace; use a normal streaming copy when retaining the motorcycle's speed matters.
 
 ## The app (easiest)
 
@@ -98,6 +115,7 @@ Needs, once: `python3 -m pip install --user numpy onnxruntime`. The detector mod
 ## Files
 
 - `make_ride_video.py` — the tool
+- `camera_route.py` — builds motorcycle reference routes from GoPro GPS without a watch FIT
 - `estimate_power.py` — reads .fit files (and, run on its own, estimates power for rides recorded without a power meter: `python3 estimate_power.py RIDE.fit OUT.fit --rider-kg 75`)
 - `Make Ride Video.command` — double-click starter for the Mac
 - `ride_video_app.py` / `Ride Video Maker.command` — the app in your browser

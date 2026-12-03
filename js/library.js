@@ -31,7 +31,7 @@ async function describe({ file, folder }, cache) {
   if (cache[key]) return { ...cache[key], file, key };
   const meta = await readRideBox(file);
   if (!meta || !meta.fit) return null;
-  const P = profileFromFit(fromBase64(meta.fit), { name: meta.fitName || file.name });
+  const P = profileFromFit(fromBase64(meta.fit), { name: meta.fitName || file.name, vehicle: meta.vehicle });
   let climb = 0;
   if (P.a) for (let i = 1; i < P.a.length; i++) if (P.a[i] > P.a[i - 1]) climb += P.a[i] - P.a[i - 1];
   const videoS = (meta.segments || []).reduce((s, g) => s + (g.dur || 0), 0);

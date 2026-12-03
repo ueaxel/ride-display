@@ -288,6 +288,7 @@
 <body data-mode="trainer">
 <header>
   <span class="title">Ride Display</span>
+  <button id="btnOpenRide" class="primary">Open ride video</button>
   <button id="btnHr" class="chip" data-short="HR" data-state="off">HR strap</button>
   <button id="btnTrainer" class="chip wide" data-state="off">Trainer</button>
   <button id="btnCad" class="chip" data-short="Cad" data-state="off">Cadence</button>
@@ -311,6 +312,7 @@
   <button id="btnFull" title="Full screen (key F)">⛶</button>
   <button id="btnMenu">☰</button>
 </header>
+<input type="file" id="vRideFile" accept="video/mp4,.mp4,.mov,.webm" hidden>
 <div class="banner" id="banner"></div>
 
 <!-- ======================= tablet: indoor trainer ======================= -->
@@ -386,7 +388,7 @@
       <div><div class="label">Cadence</div><div class="v" id="vCad">–</div><div class="s" id="vCadS"></div></div>
       <div><div class="label">Heart rate</div><div class="v" id="vHr">–</div><div class="s" id="vHrS"></div></div>
       <div><div class="label">Work vs ghost</div><div class="v" id="vWork">–</div><div class="s" id="vWorkS"></div></div>
-      <div><div class="label">Speed</div><div class="v" id="vSpeed">–</div><div class="s">km/h</div></div>
+      <div><div class="label">Speed</div><div class="v" id="vSpeed">–</div><div class="s" id="vSpeedRef">km/h</div></div>
       <div><div class="label">Time</div><div class="v" id="vTime">0:00</div><div class="s"></div></div>
       <div><div class="label">Distance</div><div class="v" id="vDist">0.00</div><div class="s">km</div></div>
       <div><div class="label">Gap to ghost</div><div class="v" id="vGap">–</div><div class="s" id="vGapS"></div></div>
@@ -454,11 +456,14 @@
 </dialog>
 <dialog id="dlgClips">
   <h2 style="margin-top:0">Ride videos</h2>
+  <button id="vOpenRide" class="primary">Open ride video</button>
+  <p class="muted">Choose your RideVideo MP4. Its route is already inside, so no separate reference file is needed.</p>
   <div id="onlineBox" style="display:none">
     <h3 style="margin:0 0 6px">Online rides</h3>
     <p id="onlineNote" class="muted"></p>
     <div id="onlineList" style="max-height:30vh; overflow:auto"></div>
   </div>
+  <details id="vFolderOptions"><summary>Computer folder library and separate video/FIT files</summary>
   <div id="libBox">
     <h3 style="margin:0 0 6px">Ride library</h3>
     <div class="row" style="justify-content:flex-start; margin-top:0">
@@ -473,8 +478,12 @@
   <div class="row" style="justify-content:flex-start">
     <button id="vFolder" class="primary">Choose video folder…</button>
     <button id="vReopen">Open last folder</button>
-    <label style="margin:0">or pick files: <input type="file" id="vFiles" multiple accept="video/*,.fit,.zip"></label>
   </div>
+  </details>
+  <details><summary>Older videos with a separate route file</summary>
+    <p>Choose the video and the matching watch FIT or ZIP together.</p>
+    <label>Choose files: <input type="file" id="vFiles" multiple accept="video/*,.fit,.zip"></label>
+  </details>
   <p class="muted">Every value your Garmin watch measures, live on the Mac through an ANT USB stick: <a href="ant-live/" target="_blank" rel="noopener">ANT Live</a>.</p>
   <p class="muted">Ride video from a GoPro and a .fit file in one go (GPS sync, 360° conversion, horizon levelling): <a href="https://github.com/ueaxel/ride-display/tree/main/ride-video-maker" target="_blank" rel="noopener">Ride Video Maker</a> (runs on your computer).</p>
   <p id="vClipNotes"></p>
@@ -564,7 +573,8 @@
   <div class="row" style="justify-content:flex-start">
     <button id="mTrainer">Trainer screen (tablet)</button>
     <button id="mGhost">Handlebar screen (phone)</button>
-    <button id="mVideo">Video screen (Mac)</button>
+    <button id="mVideo">Video screen</button>
+    <button id="mOpenRide" class="primary">Open ride video</button>
   </div>
   <div class="row" style="justify-content:flex-start">
     <button id="mDemo">Demo data on/off</button>
