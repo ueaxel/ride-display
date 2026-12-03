@@ -137,6 +137,7 @@ function selectRef(i) {
 const fmtTime = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
   return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + `:${String(x).padStart(2, '0')}`; };
 const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(Math.round(v));
+const AUTO_RESET_S = 20;
 const gapClass = m => Math.abs(m) <= 25 ? 'good' : Math.abs(m) <= 70 ? 'warn' : 'bad';
 const last = a => a.length ? a[a.length - 1] : null;
 const avgLast = (a, n) => { let s = 0, k = 0; for (let i = Math.max(0, a.length - n); i < a.length; i++) if (a[i] != null) { s += a[i]; k++; } return k ? s / k : null; };
@@ -260,6 +261,9 @@ function tick() {
     S.refPower.push(ref.hasPower ? ref.at('p', Math.min(dist, ref.total)) : null);
     S.refHr.push(ref.at('hr', Math.min(dist, ref.total)) || null);
     if (dist >= ref.total) { finished = { gapS: ref.totalTime - refSec }; saveRide(S, mode, rideState()); stopTrainer(); }
+    // handlebar: the ghost drifted too far ahead or behind to race, line it up again
+    // (not while a stop is being smoothed out: that puts the old gap back itself)
+    else if (!indoorMode() && !stopEp && Math.abs(last(S.gapS)) >= AUTO_RESET_S) resync();
   } else {
     for (const k of ['refDist', 'gapM', 'gapS', 'refPower', 'refHr']) S[k].push(null);
   }
@@ -471,6 +475,13 @@ function renderTrainer(t, you, ghost, gapM, gapS, hr) {
   $('sCount').textContent = `${sum.n} step${sum.n === 1 ? '' : 's'}, ${sum.good} with R² ≥ 0.8 · medians · first-order fit with delay`;
 }
 
+// The canvas for track and dots lies exactly over the handlebar map.
+function placeTop() {
+  const top = $('gTop'), m = $('gmap').getBoundingClientRect(), g = $('ghost').getBoundingClientRect();
+  Object.assign(top.style, { left: `${m.left - g.left}px`, top: `${m.top - g.top}px`, width: `${m.width}px`, height: `${m.height}px` });
+  return top;
+}
+
 function renderGhost(t, you, ghost, gapM, gapS, hr) {
   const g = $('gGap');
   const free = !ref;                              // riding without a reference: speed, distance, map around you
@@ -490,6 +501,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
     $('gGapS').textContent = !ref ? 'load a reference ride' : running ? 'waiting for you to move' : 'press Start at the start of the route';
   }
   D.drawGapGauge($('gauge'), ref ? gapM : null);
+  const top = placeTop();
   $('gHr').textContent = hr ?? (links.hr && live.contact === false ? 'no contact' : '–');
   const rh = last(S.refHr);
   $('gHrRef').textContent = rh ? `ghost ${Math.round(rh)}` + (hr ? ` (${sign(hr - rh)})` : '') : '';
@@ -534,7 +546,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
       }
     }
     D.drawFreeMap($('gmap'), area.streets, { you: me, heading, trail, span: riding ? ghostSpan * 1.3 : ghostSpan,
-      anchor: riding ? 0.64 : 0.72, labelZone: riding ? [0.3, 0.7] : null, note: links.gps ? '' : 'Tap GPS to see where you are' });
+      anchor: riding ? 0.64 : 0.72, top, labelZone: riding ? [0.3, 0.7] : null, note: links.gps ? '' : 'Tap GPS to see where you are' });
     return;
   }
   // before the ride, with GPS: where you are, the route start and the nearest
@@ -550,11 +562,11 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
     $('gGapS').textContent = toStart <= 40 ? 'You are at the start: press Start'
       : nr && nr.off <= 40 ? `On the route at km ${(nr.dist / 1000).toFixed(1)} · start ${fmtD(toStart)} away`
       : `Start ${fmtD(toStart)} away` + (nr && nr.dist > 100 && nr.off < toStart - 50 ? ` · route ${fmtD(nr.off)} away (at km ${(nr.dist / 1000).toFixed(1)})` : '');
-    D.drawRoute($('gmap'), ref, { view: 'locate', streets: mapStreets(), me: { x: mx, y: my, acc: fixNow.acc, near: nr && nr.off > 15 ? near : null }, anchor: 0.78 });
+    D.drawRoute($('gmap'), ref, { view: 'locate', streets: mapStreets(), me: { x: mx, y: my, acc: fixNow.acc, near: nr && nr.off > 15 ? near : null }, anchor: 0.78, top });
     return;
   }
   D.drawRoute($('gmap'), ref, { you: you ?? 0, ghost, view: 'follow', span: riding ? ghostSpan * 1.3 : ghostSpan, done: you ?? 0, streets: mapStreets(), trail: refTrail, team: teamAt(clock.seconds),
-    anchor: riding ? 0.64 : 0.78, labelZone: riding ? [0.3, 0.7] : null });
+    top, anchor: riding ? 0.64 : 0.78, labelZone: riding ? [0.3, 0.7] : null });
 }
 
 // ------------------------------------------------------------------ actions

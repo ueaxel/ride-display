@@ -148,8 +148,9 @@ function drawMe(ctx, toScreen, me) {
 // Route coloured by grade, with you and the ghost.
 //   view 'all'    - whole route, north up
 //   view 'follow' - heading up around you, `span` metres of road ahead
-export function drawRoute(canvas, ref, { you = null, ghost = null, view = 'all', span = 250, done = 0, streets = null, videoAt = null, anchor = 0.78, labelZone = null, trail = null, team = [], me = null } = {}) {
-  const ctx = fit(canvas);
+export function drawRoute(canvas, ref, { you = null, ghost = null, view = 'all', span = 250, done = 0, streets = null, videoAt = null, anchor = 0.78, labelZone = null, trail = null, team = [], me = null, top = null } = {}) {
+  let ctx = fit(canvas);
+  const over = top && fit(top);                // clears it too when there is nothing to draw
   if (!ref) return message(ctx, 'Load a reference ride to see its route');
   if (!ref.hasRoute) return message(ctx, 'The reference ride has no GPS route');
   const P = ref.prof, n = ref.n, pad = 18;
@@ -194,6 +195,7 @@ export function drawRoute(canvas, ref, { you = null, ghost = null, view = 'all',
     ctx.fillStyle = '#6B7685'; ctx.font = '10px system-ui'; ctx.textAlign = 'left';
     ctx.fillText('© OpenStreetMap contributors', 6, ctx.h - 5);
   }
+  if (over) ctx = over;                        // track and dots: above whatever lies over the map
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   // casing, then grade colours (dimmed where you've already been)
   // one path per colour (and per done / still to ride) instead of one stroke
@@ -633,8 +635,9 @@ export { interp };
 
 // Riding without a reference: streets of the offline area around you, your
 // track so far, heading-up. trail = [[x, y], ...] in the area's metres.
-export function drawFreeMap(canvas, streets, { you = null, heading = 0, trail = [], span = 300, anchor = 0.7, labelZone = null, note = '' } = {}) {
-  const ctx = fit(canvas);
+export function drawFreeMap(canvas, streets, { you = null, heading = 0, trail = [], span = 300, anchor = 0.7, labelZone = null, note = '', top = null } = {}) {
+  let ctx = fit(canvas);
+  const over = top && fit(top);
   if (!you) return message(ctx, note || 'Waiting for GPS…');
   const s = (ctx.h * (anchor - 0.08)) / span, sx = ctx.w / 2, sy = ctx.h * anchor;
   const c = Math.cos(heading), sn = Math.sin(heading);
@@ -648,6 +651,7 @@ export function drawFreeMap(canvas, streets, { you = null, heading = 0, trail = 
     ctx.fillStyle = C.muted; ctx.font = '13px system-ui'; ctx.textAlign = 'center';
     ctx.fillText(note || 'No offline map here — ☰ → Download map around me', ctx.w / 2, 22);
   }
+  if (over) ctx = over;
   if (trail.length > 1) {                          // where you've been
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const [w, col] of [[9, '#000'], [5, C.teal]]) {
