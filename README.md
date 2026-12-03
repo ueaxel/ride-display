@@ -166,6 +166,10 @@ node Display/tests/check_ridevideo.mjs RideVideo_….mp4   # a file from make_ri
 
 **Cadence** (phone: **Cad**) connects a Bluetooth cadence sensor (Cycling Speed and Cadence, e.g. CYCPLUS). Its cadence is shown on the phone, saved in the ride and the .fit, and on the tablet it takes the place of the trainer's cadence. Dual ANT+/Bluetooth sensors work with the watch and the phone at the same time: pair the watch over **ANT+**, the phone uses Bluetooth.
 
+## Wheel speed sensor
+
+On the handlebar screen, **Wheel** connects a Bluetooth speed sensor on a hub (Cycling Speed and Cadence in speed mode, e.g. a second CYCPLUS switched to speed: blue light). While it is sending, speed and the distance ridden come from the wheel instead of GPS, and so does the speed in the power estimate; GPS still says where you are on the route, and slope still comes from the route or GPS altitude. If it goes silent for 3 s the app falls back to GPS. Set **Wheel, mm** in ☰ → Settings (default 2105, about 700×25C): roll 3 turns with your weight on the bike, measure, divide by 3. Indoors it is not used. It can be connected together with the cadence sensor; pair the watch over ANT+. Test: `node tests/check_parsers.mjs`.
+
 ## Pulse oximeter (SpO2)
 
 **SpO2** (phone: **O2**) connects a Bluetooth fingertip pulse oximeter of the PC-60F family (made by Shenzhen Creative and sold as Contec, Wellue, Vibeat S6W and others; it shows up as e.g. `S5W-VU 5094`). It uses the Nordic UART service; the app reads SpO2, pulse rate and perfusion index (about once a second) and the pleth waveform. Put your finger in first: the oximeter switches its Bluetooth off a few seconds after the finger comes out, and the app reconnects when it comes back on.

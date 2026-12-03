@@ -1,7 +1,7 @@
 // node Display/tests/check_parsers.mjs — Bluetooth packet parsers and the step finder.
 import { parseIndoorBikeData, parseHeartRate, makeCyclingPowerParser, DemoRider } from '../js/sensors.js';
 import { StepFinder } from '../js/hrmodel.js';
-import { powerCommand, simCommand, makeOximeterParser } from '../js/sensors.js';
+import { powerCommand, simCommand, makeOximeterParser, makeCscParser } from '../js/sensors.js';
 const dv = bytes => new DataView(new Uint8Array(bytes).buffer);
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
@@ -27,6 +27,17 @@ const r = ox([72, 0x00, 25, 0x00, 0x00, 0x5C, 0xAA, 0x55, 0x0F, 0x07, 0x02, 10, 
 check('oximeter reading', r[0] && { spo2: r[0].spo2, pr: r[0].pr, pi: r[0].pi }, { spo2: 97, pr: 72, pi: 2.5 });
 check('oximeter waveform', r[1] && { wave: r[1].wave, beat: r[1].beat }, { wave: [10, 20, 30, 40, 50], beat: true });
 check('oximeter no finger', ox([0xAA, 0x55, 0x0F, 0x08, 0x01, 0, 0, 0, 0, 0, 0, 0x00]).map(m => [m.spo2, m.pr]), [[null, null]]);
+// wheel speed sensor (CSC, wheel data): uint32 turns, uint16 event time in 1/1024 s
+let ms = 100000;
+const csc = makeCscParser(() => ms);
+const wheel = (revs, time) => csc(dv([0x01, revs & 255, revs >> 8 & 255, revs >> 16 & 255, revs >>> 24, time & 255, time >> 8]));
+const pick = o => [o.wheel, o.wheelRevs, Math.round(o.wheelRps * 100) / 100];
+check('wheel: first message is the starting point', pick(wheel(1000, 64000)), [true, 0, 0]);
+ms += 1000; check('wheel: 4 turns in 1 s, across the clock wrapping', pick(wheel(1004, (64000 + 1024) % 65536)), [true, 4, 4]);
+ms += 1000; check('wheel: no new turn yet keeps the speed', pick(wheel(1004, (64000 + 1024) % 65536)), [true, 0, 4]);
+ms += 3000; check('wheel: stopped after 3 s without a turn', pick(wheel(1004, (64000 + 1024) % 65536)), [true, 0, 0]);
+ms += 90000; check('wheel: after a long stop the turn counts, the old clock gives no speed', pick(wheel(1005, 30000)), [true, 1, 0]);
+ms += 1000; check('wheel: speed again with the next turns', pick(wheel(1007, 31024)), [true, 2, 2]);
 // step finder on the demo rider (6-s delay, tau 25 s up / 40 s down)
 const d = new DemoRider(), P = [], H = [];
 for (let i = 0; i < 1200; i++) { const s = d.next(); P.push(s.power); H.push(s.hr); }

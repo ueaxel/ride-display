@@ -3,7 +3,7 @@
 //   #ghost   - phone on the handlebar, chasing the reference ride (GPS + HR strap)
 //   #video   - Mac (or tablet): full-screen ride video that follows you, panels on top
 import { Reference, IndoorRide, RIDER, profileFromFit, profileFromGpx } from './reference.js';
-import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
+import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectWheel, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
 import { StepFinder } from './hrmodel.js';
 import { RouteMatcher, MovingClock, GpsOdometer } from './ghost.js';
 import * as D from './draw.js';
@@ -29,7 +29,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '79 · 261202_2252 (trainer tests in the reference list)';
+export const APP_VERSION = '80 · 261202_2309 (wheel speed sensor)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -50,6 +50,7 @@ let ref = null;
 let streets = null;                              // OSM streets along the reference route
 let streetsNote = '';
 const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr: 0, watts: null, tWatts: 0, fix: null, tFix: 0, cadSensor: null, tCad: 0,
+  wheelV: null, wheelM: 0, tWheel: 0,   // wheel speed sensor: m/s, metres not yet counted, last message
   spo2: null, oxPr: null, oxPi: null, tOx: 0, oxWave: [], oxBeat: 0, oxHex: [],
   alpha1: null, alpha1Art: 0, alpha1Ok: false, tRr: 0, rrPending: [], ecg: [], ecgFs: 130, tEcg: 0, ecgEnd: 0,
   b: { hr: null, tHr: 0, contact: null, tRr: 0, alpha1: null, alpha1Art: 0, alpha1Ok: false, tAlpha: 0, rrPending: [] } };   // b = the second strap
@@ -182,7 +183,7 @@ function tick() {
   const cadence = now - live.tCad < 3000 ? live.cadSensor ?? 0          // cadence sensor first, then the trainer's
     : now - live.tPower < 3000 ? live.cadence ?? 0 : 0;
   const hr = now - live.tHr < 5000 ? live.hr : null;
-  if (!running || finished) { odometer.reset(); render(); return; }
+  if (!running || finished) { odometer.reset(); live.wheelM = 0; render(); return; }
 
   let moving, dist, speed, fix = null;
   let ridden = S.ridden?.[S.dist.length - 1] ?? last(S.dist) ?? 0;   // (a ride saved by an older version: carry on from its distance)
@@ -204,9 +205,14 @@ function tick() {
     ridden = odo;
   } else {
     fix = now - live.tFix < 5000 ? live.fix : null;
-    if (fix) ridden += odometer.step(fix);
+    // a wheel speed sensor, while it is sending, gives speed and distance; GPS still says where you are
+    const wheel = now - live.tWheel < 3000 ? live.wheelV : null, turned = live.wheelM;
+    live.wheelM = 0;
+    const gpsStep = fix ? odometer.step(fix) : 0;
+    ridden += wheel != null ? turned : gpsStep;
     const prev = last(S.dist) ?? 0;
     if (fix && matcher) { dist = matcher.update(fix); lastFix = fix; }
+    else if (!matcher && wheel != null) { dist = prev + turned; if (fix) lastFix = fix; }
     else if (fix && lastFix) {
       // free riding: count GPS distance, ignoring the wobble of a phone standing still
       const step = haversine(lastFix, fix);
@@ -214,7 +220,7 @@ function tick() {
       else dist = prev;
     } else { dist = prev; if (fix) lastFix = fix; }
     if (fix && (!areaAt || haversine(areaAt, fix) > 300)) { areaAt = fix; area.ensure(fix.lat, fix.lon).then(() => render()); }
-    speed = fix && fix.speed != null && fix.speed >= 0 ? fix.speed : Math.max(0, dist - prev);
+    speed = wheel != null ? wheel : fix && fix.speed != null && fix.speed >= 0 ? fix.speed : Math.max(0, dist - prev);
     moving = clock.tick(speed);
     odo = dist;
   }
@@ -524,7 +530,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
     $('gWork').textContent = `work ${sign1(gapK)} kJ · used ${sign1(used)} kJ`;
   } else $('gWork').textContent = '';
   const sp = last(S.speed);
-  $('gSpeedLabel').textContent = free ? 'Average km/h' : 'Speed km/h';
+  $('gSpeedLabel').textContent = free ? 'Average km/h' : 'Speed km/h' + (Date.now() - live.tWheel < 3000 ? ' · wheel' : '');
   $('gSpeed').textContent = free ? (t > 0 ? ((last(S.ridden) ?? 0) / t * 3.6).toFixed(1) : '–') : sp != null && running ? (sp * 3.6).toFixed(1) : '–';
   $('gSpeedRef').textContent = ref && you != null ? `ghost ${ref.speedIcon}${ref.at('v', you).toFixed(1)}` + (ref.hasPower ? ` · ${Math.round(ref.at('p', you))} W` : '') : '';
   $('gTime').textContent = fmtTime(t);
@@ -1158,7 +1164,14 @@ const alphaFresh = () => live.alpha1 != null && Date.now() - (live.tAlpha || 0) 
 const alphaOn = () => !!(links.hr || demo);
 const onCadData = d => {
   if (d.crank) { live.cadSensor = d.cadence; live.tCad = Date.now(); raw.add({ cadence: d.cadence }); }
-  else if (d.wheel && !live.cadWarned) { live.cadWarned = true; banner('The cadence sensor is in speed mode (on the wheel hub). For cadence: take the battery out, put it back, and mount it on the crank (CYCPLUS: see its manual for switching modes).'); }
+  else if (d.wheel && !live.cadWarned) { live.cadWarned = true; banner('This sensor is in speed mode. For speed, connect it with Wheel; for cadence, switch it to cadence mode (CYCPLUS: green light) and mount it on the crank.'); }
+};
+const onWheelData = d => {
+  if (d.wheel) {
+    const circ = (rider.wheelMm || 2105) / 1000;
+    live.wheelV = d.wheelRps * circ; live.wheelM += d.wheelRevs * circ; live.tWheel = Date.now();
+    if (!indoorMode()) raw.add({ speed_kmh: Math.round(live.wheelV * 36) / 10 });
+  } else if (d.crank && !live.wheelWarned) { live.wheelWarned = true; banner('This sensor is in cadence mode. Switch it to speed mode (CYCPLUS: blue light) and mount it on a wheel hub.'); }
 };
 // DFA alpha1 tile + panel
 function renderAlpha() {
@@ -1364,6 +1377,8 @@ $('mHr2').onclick = () => { $('dlgMenu').close(); toggleHr2(); };
 $('btnTrainer').onclick = () => bt('trainer', connectTrainer, $('btnTrainer'), onTrainerData);
 $('btnGps').onclick = toggleGps;
 $('btnCad').onclick = () => bt('cad', connectCadence, $('btnCad'), onCadData);
+$('btnWheel').onclick = () => bt('wheel', connectWheel, $('btnWheel'), onWheelData);
+$('mAllWheel').onclick = () => { $('dlgMenu').close(); if (links.wheel) { links.wheel.close(); links.wheel = null; } bt('wheel', connectWheel, $('btnWheel'), onWheelData, true); };
 $('mAllCad').onclick = () => { $('dlgMenu').close(); if (links.cad) { links.cad.close(); links.cad = null; } bt('cad', connectCadence, $('btnCad'), onCadData, true); };
 $('btnOx').onclick = () => bt('ox', connectOximeter, $('btnOx'), onOxData);
 $('mAllOx').onclick = () => { $('dlgMenu').close(); if (links.ox) { links.ox.close(); links.ox = null; } bt('ox', connectOximeter, $('btnOx'), onOxData, true); };
@@ -1453,7 +1468,7 @@ $('teamFile').onchange = e => addTeamFiles([...e.target.files]);
 $('teamClose').onclick = () => $('dlgTeam').close();
 $('mSettings').onclick = () => {
   $('dlgMenu').close();
-  $('setRider').value = rider.riderKg; $('setBike').value = rider.bikeKg; $('setCda').value = rider.cda; $('setCrr').value = rider.crr;
+  $('setRider').value = rider.riderKg; $('setBike').value = rider.bikeKg; $('setCda').value = rider.cda; $('setCrr').value = rider.crr; $('setWheel').value = rider.wheelMm || 2105;
   $('setIron').checked = settings.ironStops; $('setLive').checked = settings.liveStops; $('setMedia').checked = settings.mediaKeys;
   $('keyTest').textContent = 'Press the button now…';
   $('dlgSettings').showModal();
@@ -1462,8 +1477,8 @@ $('mSettings').onclick = () => {
 $('setClose').onclick = () => {
   const num = (id, lo, hi, d) => { const v = parseFloat($(id).value); return v >= lo && v <= hi ? v : d; };
   rider.riderKg = num('setRider', 30, 150, rider.riderKg); rider.bikeKg = num('setBike', 3, 40, rider.bikeKg);
-  rider.cda = num('setCda', 0.15, 0.8, rider.cda); rider.crr = num('setCrr', 0.001, 0.03, rider.crr);
-  store.set('rider', { riderKg: rider.riderKg, bikeKg: rider.bikeKg, cda: rider.cda, crr: rider.crr }); store.set('riderKg', rider.riderKg);
+  rider.cda = num('setCda', 0.15, 0.8, rider.cda); rider.crr = num('setCrr', 0.001, 0.03, rider.crr); rider.wheelMm = num('setWheel', 1000, 2500, rider.wheelMm || 2105);
+  store.set('rider', { riderKg: rider.riderKg, bikeKg: rider.bikeKg, cda: rider.cda, crr: rider.crr, wheelMm: rider.wheelMm }); store.set('riderKg', rider.riderKg);
   const iron = $('setIron').checked !== settings.ironStops;
   settings.ironStops = $('setIron').checked; settings.liveStops = $('setLive').checked; settings.mediaKeys = $('setMedia').checked; store.set('settings', settings);
   outPower = new OutdoorPower(rider);
@@ -1549,7 +1564,7 @@ window.addEventListener('hashchange', () => { if (MODES.includes(location.hash.s
 // ------------------------------------------------------------------ start
 
 $('ctlMode').value = ctlMode;
-for (const id of ['btnHr', 'btnHr2', 'btnTrainer', 'btnCad', 'btnOx']) $(id).dataset.label = $(id).textContent;
+for (const id of ['btnHr', 'btnHr2', 'btnTrainer', 'btnCad', 'btnWheel', 'btnOx']) $(id).dataset.label = $(id).textContent;
 document.body.dataset.mode = mode;
 history.replaceState(null, '', '#' + mode);
 video = initVideoScreen({

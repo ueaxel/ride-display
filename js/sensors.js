@@ -118,18 +118,39 @@ export async function connectHeartRate(onData, onStatus, showAll = false, onEcg 
 // Cycling Speed and Cadence (0x1816), measurement 0x2A5B: cumulative crank
 // revolutions + time of the last crank event (1/1024 s). Cadence from the
 // difference between two events; 0 when no new revolution for 3 s.
+// A sensor in speed mode (on a hub) sends wheel revolutions the same way:
+// `wheelRps` (turns per second) and `wheelRevs` (new turns since last time);
+// metres follow from the wheel's circumference, which the app knows.
 // (Dual sensors like the CYCPLUS send ANT+ and Bluetooth at the same time:
 // the watch reads ANT+, the phone Bluetooth.)
-export function makeCscParser() {
+export function makeCscParser(clock = Date.now) {
   let lastRevs = null, lastTime = null, lastChange = 0, rpm = 0;
+  let wRevs = null, wTime = null, wChange = 0, rps = 0;
   return dv => {
     const f = dv.getUint8(0);
     let p = 1;
     const out = {};
-    if (f & 0x01) { out.wheel = true; p += 6; }                 // wheel data: sensor is in speed mode
+    if (f & 0x01) {                                             // wheel data: sensor is in speed mode
+      out.wheel = true;
+      const revs = dv.getUint32(p, true), time = dv.getUint16(p + 4, true), now = clock();
+      p += 6;
+      out.wheelRevs = 0;
+      if (wRevs === null) wChange = now;
+      if (wRevs !== null && revs !== wRevs) {
+        const dr = (revs - wRevs) >>> 0, dt = ((time - wTime + 65536) % 65536) / 1024;
+        if (dr < 60) {
+          out.wheelRevs = dr;
+          // the event clock wraps every 64 s: after a long stop it says nothing
+          if (dt > 0 && now - wChange < 60000) rps = dr / dt;
+          wChange = now;
+        }
+      } else if (now - wChange > 3000) rps = 0;
+      if (wRevs === null || revs !== wRevs) { wRevs = revs; wTime = time; }
+      out.wheelRps = Math.min(15, rps);
+    }
     if (f & 0x02) {
       out.crank = true;
-      const revs = dv.getUint16(p, true), time = dv.getUint16(p + 2, true), now = Date.now();
+      const revs = dv.getUint16(p, true), time = dv.getUint16(p + 2, true), now = clock();
       if (lastRevs !== null) {
         const dr = (revs - lastRevs + 65536) % 65536, dt = ((time - lastTime + 65536) % 65536) / 1024;
         if (dr > 0 && dt > 0 && dr < 20) { rpm = 60 * dr / dt; lastChange = now; }
@@ -142,8 +163,11 @@ export function makeCscParser() {
   };
 }
 
-export async function connectCadence(onData, onStatus, showAll = false) {
-  const link = new BleLink('Cadence', onStatus);
+export const connectCadence = (onData, onStatus, showAll = false) => connectCsc('Cadence', onData, onStatus, showAll);
+export const connectWheel = (onData, onStatus, showAll = false) => connectCsc('Wheel', onData, onStatus, showAll);
+
+async function connectCsc(label, onData, onStatus, showAll) {
+  const link = new BleLink(label, onStatus);
   await link.open(showAll ? { acceptAllDevices: true, optionalServices: ['cycling_speed_and_cadence'] }
     : { filters: [{ services: ['cycling_speed_and_cadence'] }, { namePrefix: 'CYCPLUS' }], optionalServices: ['cycling_speed_and_cadence'] }, async server => {
     const parse = makeCscParser();

@@ -78,6 +78,7 @@
   /* ---------- phone: handlebar ghost screen ---------- */
   #ghost { flex:1; display:none; flex-direction:column; min-height:0; }
   body[data-mode=ghost] #ghost { display:flex; }
+  body:not([data-mode=ghost]) header #btnWheel { display:none; }          /* indoors the speed comes from your power */
   body[data-mode=ghost] header .wide, body[data-mode=ghost] header .title { display:none; }
   body[data-mode=ghost] header { flex-wrap:nowrap; }
   body[data-mode=ghost] header button { padding:7px 9px; flex:none; }
@@ -207,7 +208,7 @@
   .vnums .label { font-size:10px; }
   .vnums .v { white-space:nowrap; font-size:clamp(18px, 2.6vw, 44px); font-weight:700; line-height:1.05; font-variant-numeric:tabular-nums; text-shadow:0 1px 4px #000; }
   /* no Web Bluetooth (iPhone): no sensor or trainer controls, Play still works */
-  body.nobt header #btnHr, body.nobt header #btnHr2, body.nobt header #btnTrainer, body.nobt header #btnCad, body.nobt header #btnOx, body.nobt header #ctlMode, body.nobt header #btnBrake { display:none; }
+  body.nobt header #btnHr, body.nobt header #btnHr2, body.nobt header #btnTrainer, body.nobt header #btnCad, body.nobt header #btnWheel, body.nobt header #btnOx, body.nobt header #ctlMode, body.nobt header #btnBrake { display:none; }
   @media (max-height: 500px), (max-width: 640px) {
     body[data-mode=video] .banner { top:auto; bottom:8px; left:8px; right:auto; max-width:60%; }
   }
@@ -319,6 +320,7 @@
   <button id="btnHr2" class="chip" data-short="HR2" data-state="off" style="display:none" title="Second heart-rate strap, worn at the same time to compare the two">HR strap 2</button>
   <button id="btnTrainer" class="chip wide" data-state="off">Trainer</button>
   <button id="btnCad" class="chip" data-short="Cad" data-state="off">Cadence</button>
+  <button id="btnWheel" class="chip" data-short="Whl" data-state="off" title="Wheel speed sensor (speed mode, on a hub)">Wheel</button>
   <button id="btnOx" class="chip" data-short="O2" data-state="off" title="Bluetooth fingertip pulse oximeter (SpO2)">SpO2</button>
   <button id="btnGps" class="chip" data-state="off">GPS</button>
   <button id="btnRef"><span class="refname" id="refName">No reference</span></button>
@@ -541,8 +543,9 @@
     <label>Bike, kg <input type="number" id="setBike" step="0.1" min="3" max="40"></label>
     <label>CdA, m² <input type="number" id="setCda" step="0.01" min="0.15" max="0.8"></label>
     <label>Crr <input type="number" id="setCrr" step="0.0005" min="0.001" max="0.03"></label>
+    <label>Wheel, mm <input type="number" id="setWheel" step="1" min="1000" max="2500"></label>
   </div>
-  <p class="muted">CdA 0.32 is riding on the hoods, about 0.28 in the drops. Crr 0.0055 is good road tyres; 0.008 rough roads.</p>
+  <p class="muted">Wheel is the distance the bike rolls in one turn, for a wheel speed sensor: roll 3 turns with your weight on the bike, measure, divide by 3. CdA 0.32 is riding on the hoods, about 0.28 in the drops. Crr 0.0055 is good road tyres; 0.008 rough roads.</p>
   <label class="check"><input type="checkbox" id="setIron"> Smooth out stops in the reference (the ghost doesn't brake for its old red lights)</label>
   <label class="check"><input type="checkbox" id="setLive"> When you stop, put the gap back once you're up to speed again</label>
   <label class="check"><input type="checkbox" id="setMedia"> Handlebar screen: a media remote's play/pause or next-track button resets the gap (plays a silent sound while you ride so the phone sends those buttons here — other music pauses)</label>
@@ -647,6 +650,7 @@
     <button id="mAllHr">HR strap: show all devices</button>
     <button id="mHr2">Second HR strap (compare two)</button>
     <button id="mStraps">Compare the two straps</button>
+    <button id="mAllWheel">Wheel speed sensor: show all devices</button>
     <button id="mAllCad">Cadence sensor: show all devices</button>
     <button id="mAllOx">Oximeter: show all devices</button>
     <button id="mOx">Oximeter screen</button>
