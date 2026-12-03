@@ -79,6 +79,21 @@ export class RouteMatcher {
   }
 }
 
+// Metres to add to the distance ridden for a new GPS fix, whether or not you are on the reference route
+// (the matcher's distance is your position along that route, and stands still when you leave it).
+// The wobble of a phone standing still is not counted.
+export class GpsOdometer {
+  constructor() { this.last = null; }
+  reset() { this.last = null; }       // not recording: where you go now is not part of the ride
+  step(fix) {
+    if (!this.last) { this.last = fix; return 0; }
+    const R = 6371000, rad = Math.PI / 180;
+    const d = R * Math.hypot((fix.lon - this.last.lon) * rad * Math.cos((fix.lat + this.last.lat) / 2 * rad), (fix.lat - this.last.lat) * rad);
+    if (d > Math.min(8, Math.max(2, (fix.acc || 5) * 0.5)) || (fix.speed ?? 0) > 1) { this.last = fix; return d; }
+    return 0;
+  }
+}
+
 // Moving time with auto-pause, like the watch: runs while you move.
 export class MovingClock {
   constructor() { this.seconds = 0; this.lastMove = -1e9; this.now = 0; }

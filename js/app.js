@@ -5,7 +5,7 @@
 import { Reference, IndoorRide, RIDER, profileFromFit, profileFromGpx } from './reference.js';
 import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
 import { StepFinder } from './hrmodel.js';
-import { RouteMatcher, MovingClock } from './ghost.js';
+import { RouteMatcher, MovingClock, GpsOdometer } from './ghost.js';
 import * as D from './draw.js';
 import { buildFit, fitFromZip } from './fitwriter.js';
 import { downloadStreets, saveStreets, loadStreets, deleteStreets } from './streets.js';
@@ -19,7 +19,7 @@ import { RawLog } from './rawlog.js';
 import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
 import { alignStraps, strapStats, pairsCsv, compareHr } from './strapcompare.js';
 import { watchHr } from './watchfit.js';
-import { RrDedupe } from './rrdedupe.js';
+import { RrDedupe, BeatCoverage } from './rrdedupe.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -56,6 +56,8 @@ const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr
 const dfaB = new RollingDfa();
 const ddA = new RrDedupe(), ddB = new RrDedupe();   // repeated R-R intervals (a strap that re-sends the latest interval) are not new beats
 const beats = { a: [], b: [] };
+const covA = new BeatCoverage(), covB = new BeatCoverage();   // do the intervals add up to the time that passed?
+const lossTold = { a: false, b: false };
 const hrLog = { a: [], b: [] };               // heart rate of each strap with its arrival time (to compare with a watch)
 let watchData = null;                         // a loaded watch recording: { name, samples, hasHrv }               // every beat of both straps with its arrival time, for the strap comparison
 const BEAT_CAP = 40000;
@@ -68,17 +70,19 @@ let quiet = false;
 // Trainer control from the tablet: 'off' (listen only), 'ghost' (ERG = original
 // ride's power just ahead), 'grade' (route slope), 'fixed' (ERG at fixedW).
 let ctlMode = store.get('ctlMode', 'grade'), fixedW = store.get('fixedW', 150), ctlSent = { v: null, at: 0 };           // tests: skip drawing while fast-forwarding
+const odometer = new GpsOdometer();   // outdoors: the distance you really rode (S.ridden)
 let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = null;
 
 function newRide() {
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
-  S = { power: [], hr: [], cad: [], speed: [], dist: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
+  S = { power: [], hr: [], cad: [], speed: [], dist: [], ridden: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
     lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
     routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
   dfa.reset(); live.alpha1 = null; live.rrPending = [];
+  covA.reset(); covB.reset(); lossTold.a = lossTold.b = false;
   dfaB.reset(); ddA.reset(); ddB.reset(); Object.assign(live.b, { alpha1: null, rrPending: [] }); beats.a.length = 0; beats.b.length = 0; hrLog.a.length = 0; hrLog.b.length = 0;
-  outPower = new OutdoorPower(rider);
+  outPower = new OutdoorPower(rider); odometer.reset();
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
   offset = 0; finished = null; steps = new StepFinder(); lastFix = null;
@@ -178,9 +182,10 @@ function tick() {
   const cadence = now - live.tCad < 3000 ? live.cadSensor ?? 0          // cadence sensor first, then the trainer's
     : now - live.tPower < 3000 ? live.cadence ?? 0 : 0;
   const hr = now - live.tHr < 5000 ? live.hr : null;
-  if (!running || finished) { render(); return; }
+  if (!running || finished) { odometer.reset(); render(); return; }
 
   let moving, dist, speed, fix = null;
+  let ridden = S.ridden?.[S.dist.length - 1] ?? last(S.dist) ?? 0;   // (a ride saved by an older version: carry on from its distance)
   if (indoorMode()) {
     // The virtual bike keeps rolling when you stop pedaling, as a real one:
     // downhill it picks up speed by itself (elevation -> speed), on the flat
@@ -196,8 +201,10 @@ function tick() {
     moving = clock.tick(pedaling || indoor.speed > 0.3 ? 9 : 0);
     dist = indoor.dist; speed = indoor.speed;
     odo += dist - before;
+    ridden = odo;
   } else {
     fix = now - live.tFix < 5000 ? live.fix : null;
+    if (fix) ridden += odometer.step(fix);
     const prev = last(S.dist) ?? 0;
     if (fix && matcher) { dist = matcher.update(fix); lastFix = fix; }
     else if (fix && lastFix) {
@@ -214,7 +221,7 @@ function tick() {
   pos = dist; lastTickAt = now; live.moving = moving; live.speedNow = speed;
   if (!indoorMode()) {
     const onRoute = ref && matcher && !matcher.offRoute && ref.hasAlt;
-    outPower.update(moving ? speed : 0, odo, fix && fix.alt != null ? fix.alt : null, onRoute ? ref.gradeFraction(Math.min(dist, ref.total)) : null);
+    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, onRoute ? ref.gradeFraction(Math.min(dist, ref.total)) : null);
     if (ref && settings.liveStops) stopWatch(moving, speed, dist);
   }
   wasMoving = moving;
@@ -232,12 +239,14 @@ function tick() {
   const pNow = indoorMode() ? power : outPower.p3 ?? 0;
   S.pEst.push(Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
   S.cad.push(indoorMode() || links.cad ? cadence : null); S.hr.push(hr); S.speed.push(speed); S.dist.push(odo); S.wall.push(now);
+  if (!S.ridden || S.ridden.length !== S.dist.length - 1) S.ridden = S.dist.slice(0, -1);
+  S.ridden.push(ridden);
   const oxFresh = oxOn() && now - live.tOx < 5000;
   for (const k of ['spo2', 'oxPr', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'hrB', 'alpha1B', 'alpha1BOk', 'rrB', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
   S.spo2.push(oxFresh ? live.spo2 : null); S.oxPr.push(oxFresh ? live.oxPr : null);
   const aFresh = alphaFresh();
   S.alpha1.push(aFresh ? Math.round(live.alpha1 * 1000) / 1000 : null); S.alpha1Ok.push(aFresh ? live.alpha1Ok : null);
-  S.rrArt.push(aFresh ? Math.round(live.alpha1Art * 1000) / 1000 : null);
+  S.rrArt.push(aFresh ? Math.round(Math.max(live.alpha1Art, covA.missing ? 1 - covA.share : 0) * 1000) / 1000 : null);   // lost beats count as artifacts in the saved ride
   S.rr.push(live.rrPending.length ? live.rrPending.splice(0).map(v => Math.round(v * 1000) / 1000) : null);
   { const b = live.b, fresh = links.hr2 && now - b.tHr < 3000, aF = links.hr2 && b.alpha1 != null && now - b.tAlpha < 8000;
     S.hrB.push(fresh ? b.hr : null); S.alpha1B.push(aF ? Math.round(b.alpha1 * 1000) / 1000 : null); S.alpha1BOk.push(aF ? b.alpha1Ok : null);
@@ -487,7 +496,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
   const free = !ref;                              // riding without a reference: speed, distance, map around you
   document.body.classList.toggle('free', free);
   if (free) {
-    const sp = last(S.speed), km = (last(S.dist) ?? 0) / 1000;
+    const sp = last(S.speed), km = (last(S.ridden) ?? 0) / 1000;
     g.innerHTML = running && sp != null ? `${(sp * 3.6).toFixed(1)}<span class="unit">km/h</span>` : '–'; g.className = 'gapbig';
     $('gGapS').textContent = running || t ? `${km.toFixed(2)} km · ${fmtTime(t)}` : 'free ride: tap Start (or load a reference ride to race it)';
   } else if (ref && finished) {
@@ -516,7 +525,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
   } else $('gWork').textContent = '';
   const sp = last(S.speed);
   $('gSpeedLabel').textContent = free ? 'Average km/h' : 'Speed km/h';
-  $('gSpeed').textContent = free ? (t > 0 ? ((last(S.dist) ?? 0) / t * 3.6).toFixed(1) : '–') : sp != null && running ? (sp * 3.6).toFixed(1) : '–';
+  $('gSpeed').textContent = free ? (t > 0 ? ((last(S.ridden) ?? 0) / t * 3.6).toFixed(1) : '–') : sp != null && running ? (sp * 3.6).toFixed(1) : '–';
   $('gSpeedRef').textContent = ref && you != null ? `ghost ${ref.at('v', you).toFixed(1)}` + (ref.hasPower ? ` · ${Math.round(ref.at('p', you))} W` : '') : '';
   $('gTime').textContent = fmtTime(t);
   const cadNow = Date.now() - live.tCad < 3000 ? live.cadSensor : null;
@@ -527,7 +536,7 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
     g.style.color = a == null ? '' : a >= 0.75 ? '#4AE858' : a >= 0.5 ? '#FFD866' : '#E8524A'; g.style.opacity = a != null && !live.alpha1Ok ? 0.55 : 1; }
   { const c = $('gAlphaTrace'), on = alphaOn() && S.alpha1.some(v => v != null); c.classList.toggle('on', on); if (on) D.drawAlphaTrace(c, S, { window: 600, compact: true }); }   // α1 history over the map
   $('gOx').textContent = oxOn() ? `SpO2 ${oxG.spo2 ?? '–'} %` : '';
-  $('gDist').textContent = `${((last(S.dist) ?? 0) / 1000).toFixed(2)} km`;
+  $('gDist').textContent = `${((last(S.ridden) ?? 0) / 1000).toFixed(2)} km`;
   $('gLeft').textContent = ref ? `${(Math.max(0, ref.total - (you ?? 0)) / 1000).toFixed(2)} km to go` : '';
   $('gOff').style.display = matcher && matcher.offRoute ? 'block' : 'none';
   const riding = document.body.classList.contains('riding');
@@ -784,7 +793,7 @@ function csvText(S, stepList = []) {
   const rows = [head];
   const f = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
   for (let i = 0; i < n; i++) {
-    rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.dist[i], 1),
+    rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.ridden?.[i] ?? S.dist[i], 1),
       f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1), f(S.hrB?.[i]), f(S.alpha1B?.[i], 3)].join(','));
   }
   if (stepList.length) {
@@ -1074,11 +1083,19 @@ const onHrData = d => {
     raw.add({ rr_s: rr });                                 // the raw recording keeps what the strap sent
     if (!ddA.accept(rr, nowA)) continue;                   // a repeat of the previous interval: not a new beat
     dfa.add(rr, live.tRr = (live.tRr || 0) + rr);          // beat clock: sum of the R-R intervals
+    covA.add(rr, nowA);
     beats.a.push({ at: Date.now(), rr }); if (beats.a.length > BEAT_CAP) beats.a.shift();
     live.rrPending.push(rr); if (live.rrPending.length > 30) live.rrPending.shift();
   }
-  if (d.rr && d.rr.length) { live.alpha1 = dfa.value; live.alpha1Art = dfa.artifact; live.alpha1Ok = dfa.reliable; live.tAlpha = Date.now(); }
+  if (d.rr && d.rr.length) { live.alpha1 = dfa.value; live.alpha1Art = dfa.artifact; live.alpha1Ok = dfa.reliable && !covA.missing; live.tAlpha = Date.now(); tellLoss('a', covA); }
 };
+// once per ride and strap: say that beats are not arriving
+function tellLoss(w, cov) {
+  if (lossTold[w] || !cov.missing) return;
+  lossTold[w] = true;
+  banner(`Strap ${w.toUpperCase()} is losing beats (${Math.round(cov.share * 100)} % arrive): its α1 reads too high.` + (w === 'a' ? ' Connect another strap first, such as the Polar H10.' : ''));
+  setTimeout(() => banner(''), 15000);
+}
 // the second strap (worn at the same time): same processing, own state, recorded as hr_b / rr_b_s in the raw log
 const onHr2Data = d => {
   const b = live.b;
@@ -1092,10 +1109,11 @@ const onHr2Data = d => {
     raw.add({ rr_b_s: rr });
     if (!ddB.accept(rr, nowB)) continue;
     dfaB.add(rr, b.tRr = (b.tRr || 0) + rr);
+    covB.add(rr, nowB);
     b.rrPending.push(rr); if (b.rrPending.length > 30) b.rrPending.shift();
     beats.b.push({ at: Date.now(), rr }); if (beats.b.length > BEAT_CAP) beats.b.shift();
   }
-  if (d.rr && d.rr.length) { b.alpha1 = dfaB.value; b.alpha1Art = dfaB.artifact; b.alpha1Ok = dfaB.reliable; b.tAlpha = Date.now(); }
+  if (d.rr && d.rr.length) { b.alpha1 = dfaB.value; b.alpha1Art = dfaB.artifact; b.alpha1Ok = dfaB.reliable && !covB.missing; b.tAlpha = Date.now(); tellLoss('b', covB); }
 };
 // Polar H10 ECG: kept for the ECG view, recorded in the raw log
 const onEcgData = f => {
@@ -1126,7 +1144,7 @@ function renderAlpha() {
   v.className = 'v' + (a == null ? '' : a >= 0.75 ? ' a-green' : a >= 0.5 ? ' a-amber' : ' a-red') + (a != null && !live.alpha1Ok ? ' a-weak' : '');
   const src = links.hr?.ecg || demo && !links.hr ? 'H10 ECG' : 'R-R only';
   $('tAlphaSub').textContent = a == null ? (dfa.beats.length ? `collecting… ${Math.round(dfa.beats.length / 1.2)} s of R-R` : 'needs R-R from a strap')
-    : `${Math.round(live.alpha1Art * 100)} % artifacts · ${src}${live.alpha1Ok ? '' : ' · unreliable'}`;
+    : `${covA.missing ? `${Math.round((1 - covA.share) * 100)} % of beats missing` : `${Math.round(live.alpha1Art * 100)} % artifacts`} · ${src}${live.alpha1Ok ? '' : ' · unreliable'}`;
   D.drawAlphaTrace($('alphaTrace'), S, { window: traceWin });
   D.drawAlphaPower($('alphaPow'), S);
 }
@@ -1180,6 +1198,7 @@ function showStraps() {
     $('stTab').innerHTML = `<tr><th></th><th>A ${esc(nameA)}</th><th>B ${esc(nameB)}</th></tr>
       <tr><td>Heart rate</td><td>${cell(fresh(live.hr, live.tHr) ? live.hr : null)}</td><td>${cell(fresh(live.b.hr, live.b.tHr) ? live.b.hr : null)}</td></tr>
       <tr><td>Beats received</td><td>${a.length}</td><td>${b.length}</td></tr>
+      <tr><td>Time covered by intervals</td><td>${cell(covA.share == null ? null : covA.share * 100, 0, ' %')}</td><td>${cell(covB.share == null ? null : covB.share * 100, 0, ' %')}</td></tr>
       <tr><td>Repeated intervals ignored</td><td>${ddA.dropped}</td><td>${ddB.dropped}</td></tr>
       <tr><td>DFA α1</td><td>${cell(alphaFresh() ? live.alpha1 : null, 2)}</td><td>${cell(live.b.alpha1 != null && now - live.b.tAlpha < 8000 ? live.b.alpha1 : null, 2)}</td></tr>
       <tr><td>Artifacts in the α1 window</td><td>${cell(alphaFresh() ? live.alpha1Art * 100 : null, 1, ' %')}</td><td>${cell(live.b.alpha1 != null ? live.b.alpha1Art * 100 : null, 1, ' %')}</td></tr>`;

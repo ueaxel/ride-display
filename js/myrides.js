@@ -16,12 +16,12 @@ export async function saveRide(S, mode, state = null) {
   if (!S.wall.length || S.replay) return;               // a replay of the original isn't a ride of yours
   const id = String(S.wall[0]);
   const r = (a, f) => a.map(v => v == null ? null : Math.round(v * f) / f);
-  const dec = { speed: 100, dist: 10, lat: 1e6, lon: 1e6, alt: 10, refDist: 10, gapM: 10, gapS: 10, refPower: 1, refHr: 1, work: 1 };
+  const dec = { speed: 100, dist: 10, ridden: 10, lat: 1e6, lon: 1e6, alt: 10, refDist: 10, gapM: 10, gapS: 10, refPower: 1, refHr: 1, work: 1 };
   const S2 = {};
   for (const [k, a] of Object.entries(S)) S2[k] = dec[k] ? r(a, dec[k]) : a;
   const rec = {
     id, mode, start: S.wall[0], end: S.wall[S.wall.length - 1], seconds: S.wall.length,
-    dist: S.dist[S.dist.length - 1] || 0, hasGps: S.lat.some(v => v != null), S: S2, state,
+    dist: (S.ridden?.[S.ridden.length - 1] ?? S.dist[S.dist.length - 1]) || 0, hasGps: S.lat.some(v => v != null), S: S2, state,
   };
   try {
     const d = await db();
