@@ -31,6 +31,7 @@ const isPhone = () => Math.min(window.innerWidth, window.innerHeight) < 500;
 
 export function initVideoScreen(api) {
   const { $ } = api;
+  const canUseFolders = () => folderPickerAvailable() && !/Android/i.test(navigator.userAgent);
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* */ } },
@@ -462,7 +463,7 @@ export function initVideoScreen(api) {
 
   // ---------------------------------------------------------------- ride library
   async function showLibrary(ask = false) {
-    if (!folderPickerAvailable()) { $('libBox').style.display = 'none'; return; }
+    if (!canUseFolders()) { $('libBox').style.display = 'none'; return; }
     const dir = await libraryFolder(ask);
     $('libOpen').style.display = dir && dir.needsPermission ? '' : 'none';
     if (!dir) { $('libNote').innerHTML = 'Choose the folder that holds your rides (for example <b>garmin</b>): every RideVideo_….mp4 in it and its subfolders is listed here, one per ride.'; return; }
@@ -550,7 +551,32 @@ export function initVideoScreen(api) {
 
   $('btnClips').onclick = () => { fillClipList(); $('dlgClips').showModal(); showLibrary(false); showOnline(); };
   $('vClipsClose').onclick = () => $('dlgClips').close();
-  $('vFolder').style.display = folderPickerAvailable() ? '' : 'none';
+  // A self-contained RideVideo needs one file, not permission to a folder.
+  const openRidePicker = () => {
+    $('dlgMenu').close(); $('dlgClips').close();
+    $('vRideFile').click();
+  };
+  for (const id of ['btnOpenRide', 'mOpenRide', 'vOpenRide']) $(id).onclick = openRidePicker;
+  $('vRideFile').onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    if (!files.length) return;
+    api.banner('Opening ride video…');
+    try {
+      await refreshClips(files);
+      if (clips.length === 1 && clips[0].synced) {
+        api.setMode('video');
+        startClip(0, Math.max(0, clips[0].videoRange[0]));
+      } else {
+        if (!clips.length && !unmatched.length) $('vClipNotes').textContent = 'Choose a RideVideo MP4 made by Ride Video Maker.';
+        $('dlgClips').showModal();
+      }
+    } catch (error) {
+      $('vClipNotes').textContent = `Could not open this ride: ${error.message}`;
+      $('dlgClips').showModal();
+    } finally { api.banner(''); }
+  };
+  $('vFolderOptions').hidden = !canUseFolders();
+  $('vFolder').style.display = canUseFolders() ? '' : 'none';
   $('vFolder').onclick = async () => {
     try {
       dirHandle = await window.showDirectoryPicker({ id: 'ride-videos', mode: 'read' });
@@ -809,6 +835,7 @@ export function initVideoScreen(api) {
       if (w) { $('vWork').textContent = `${w.used >= 0 ? '+' : '−'}${Math.abs(w.used).toFixed(1)} kJ`; set('vWorkS', `ghost ${Math.round(w.ref)} kJ here`); }
       else { set('vWork', '–'); set('vWorkS', ''); }
       set('vSpeed', S.speed.length && api.running ? (api.last(S.speed) * 3.6).toFixed(1) : '–');
+      set('vSpeedRef', api.ref && you != null ? `km/h · ghost ${api.ref.speedIcon}${api.ref.at('v', you).toFixed(1)}` : 'km/h');
       set('vTime', api.fmtTime(t));
       set('vDist', ((you ?? api.odo) / 1000).toFixed(2));                     // where you are on the route
       const g = $('vGap');
@@ -850,11 +877,9 @@ export function initVideoScreen(api) {
   resize.observe(profile);
   setInterval(() => { if (document.body.dataset.mode === 'video' && !view.video.paused) draw(); }, 400);
 
-  async function enter() {
+  function enter() {
     if (!clips.length) {
-      const stored = await loadClips();
-      if (stored.length) $('vMsg').textContent = 'Open your video folder (Clips) to ride';
-      else $('vMsg').textContent = 'Tap Clips and choose the folder with your ride videos and watch files';
+      $('vMsg').textContent = 'Tap Open ride video and choose your RideVideo MP4';
     }
     wake();
   }

@@ -211,7 +211,7 @@ export async function buildClips(files, known, rider = RIDER, onProgress = () =>
       const meta = await readRideBox(v).catch(() => null);
       if (meta && meta.fit && meta.segments?.length) {
         onProgress(`Reading ride video ${v.name}`);
-        const prof = profileFromFit(fromBase64(meta.fit), { rider, name: v.name.replace(VIDEO, '') });
+        const prof = profileFromFit(fromBase64(meta.fit), { rider, name: v.name.replace(VIDEO, ''), vehicle: meta.vehicle });
         const info = await mp4Info(v).catch(() => ({ duration: null, created: null }));
         const s0 = meta.segments[0], v0 = s0.r - s0.v;
         clip = new Clip({ id, name: v.name, fitName: meta.fitName, prof, v0, baseV0: v0, segs: meta.segments.map(({ v: a, r, dur }) => ({ v: a, r, dur })),

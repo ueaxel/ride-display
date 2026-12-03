@@ -174,7 +174,14 @@ export class VideoFollower {
       if (!v.seeking) v.currentTime = target;
       return;
     }
-    if (flow < 0.05) { if (!v.paused) v.pause(); return; }
+    // At motorcycle/cycling speed ratios a browser's minimum continuous
+    // playback rate can overshoot. Show the frame at the route position.
+    if (flow > 0 && flow < 0.1) {
+      if (!v.paused) v.pause();
+      if (Math.abs(diff) > 0.04 && !v.seeking) v.currentTime = target;
+      this.state = 'on'; return;
+    }
+    if (flow <= 0) { if (!v.paused) v.pause(); return; }
     let rate = Math.max(0.1, Math.min(4, flow + diff * 0.6));
     if (Math.abs(rate - this.rate) / this.rate > 0.03) { v.playbackRate = rate; this.rate = rate; }
     if (v.paused) v.play().catch(() => {});

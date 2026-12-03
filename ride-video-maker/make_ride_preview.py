@@ -17,10 +17,10 @@ import make_ride_video as maker
 WIDTH, HEIGHT, FPS = 854, 480, 8
 
 
-def preview_sources(source, fit=None):
+def preview_sources(source, fit=None, camera_route=False):
     source = Path(source).expanduser().resolve()
     if source.is_dir():
-        ride, originals = maker.plan(source, fit)
+        ride, originals = maker.plan(source, fit, camera_route=True) if camera_route else maker.plan(source, fit)
         pieces = [{'path': str(p['video']), 'start': 0,
                    'r': p['offset'] - ride['start'], 'dur': p['info']['duration'],
                    'projection': 'max' if p.get('convert') else
@@ -40,7 +40,7 @@ def preview_sources(source, fit=None):
                     piece.update(proxy=str(proxy), previewProjection='fisheye')
             except (ValueError, OSError, struct.error):
                 pass  # A damaged proxy can still be previewed from the original.
-        fit_source = str(ride['path'])
+        fit_source = 'GoPro GPS (camera-only route)' if ride.get('vehicle') else str(ride['path'])
         folder = source
     else:
         meta = maker.read_ride_meta(source)
@@ -67,7 +67,7 @@ def preview_sources(source, fit=None):
                              r=begin, dur=finish - begin))
         cursor = finish
     if not selected:
-        raise ValueError('No video overlaps the FIT activity.')
+        raise ValueError('No video overlaps the reference route.')
     local = ride['start'] + (ride['tz'] or 0)
     stem = 'RidePreview_' + dt.datetime.fromtimestamp(local, dt.timezone.utc).strftime('%y%m%d_%H%M')
     return folder / (stem + '.mp4'), fit_source, selected
@@ -99,7 +99,7 @@ def preview_filter(projection, yaw, pitch, fov):
             f'pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v]')
 
 
-def make_preview(source, fit=None, yaw=180, pitch=25, fov=120):
+def make_preview(source, fit=None, yaw=180, pitch=25, fov=120, camera_route=False):
     yaw, pitch, fov = float(yaw), float(pitch), float(fov)
     if not all(math.isfinite(v) for v in (yaw, pitch, fov)):
         raise ValueError('View angles must be finite numbers.')
@@ -108,12 +108,12 @@ def make_preview(source, fit=None, yaw=180, pitch=25, fov=120):
     ffmpeg = maker.ffmpeg_bin()
     if not ffmpeg:
         raise ValueError('Install FFmpeg first with brew install ffmpeg.')
-    output, fit_source, pieces = preview_sources(source, fit)
+    output, fit_source, pieces = preview_sources(source, fit, camera_route)
     work = output.parent / '_ridepreview_work'
     work.mkdir(exist_ok=True)
     total = sum(p['dur'] for p in pieces)
     maker.say(f'Making {total / 60:.1f} minutes of preview at {WIDTH} × {HEIGHT}, {FPS} fps.')
-    maker.say('Only video within the FIT activity is included. Camera-off gaps are skipped.')
+    maker.say('Only video within the reference route is included. Camera-off gaps are skipped.')
     timeline, rendered, elapsed = [], [], 0.0
     started = time.monotonic()
     for i, piece in enumerate(pieces):
@@ -190,12 +190,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', help='Folder with FIT and GoPro files, or an existing RideVideo MP4')
     parser.add_argument('--fit', help='FIT filename when the folder contains several rides')
+    parser.add_argument('--camera-route', action='store_true', help='Use motorcycle camera GPS even if a watch FIT is present')
     parser.add_argument('--yaw', type=float, default=180, help='Forward direction, degrees (default 180)')
     parser.add_argument('--pitch', type=float, default=25, help='Look upward, degrees (default 25)')
     parser.add_argument('--fov', type=float, default=120, help='Wide-angle field of view (default 120)')
     args = parser.parse_args()
     try:
-        make_preview(args.source, args.fit, args.yaw, args.pitch, args.fov)
+        make_preview(args.source, args.fit, args.yaw, args.pitch, args.fov, args.camera_route)
     except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, str(error) + '\n')
 
