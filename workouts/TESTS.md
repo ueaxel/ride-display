@@ -14,7 +14,7 @@ On the tablet: **No reference** → *Trainer tests (built in)*.
 5. Resistance: **ghost power (ERG)**. The watch may record, but must not control the trainer.
 
 ## During
-- The Trainer view shows time left, power, heart rate, breaths per minute (an estimate from the H10 ECG), DFA α1 and their graphs.
+- The Trainer view shows time elapsed and left, cadence, set and delivered power, heart rate, breaths per minute (an estimate from the H10 ECG), DFA α1 and their graphs.
 - Pedal without stopping, at your usual cadence. The plan advances with distance, so it waits if you stop.
 - Keep DFA α1 clearly above 0.5 (better around 0.75 or higher). If it drops lower, stop and lower the watts.
 

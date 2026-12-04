@@ -250,12 +250,14 @@
   #testDash { display:none; flex:1; flex-direction:column; gap:10px; min-height:0; }
   body.test #trainer > .tiles, body.test #trainer > .board { display:none; }
   body.test #testDash { display:flex; }
-  .dnums { display:grid; grid-template-columns:1.3fr repeat(4, 1fr); gap:10px; }
-  .dnums .tile { text-align:center; min-width:0; }
-  .dnums .v { font-size:min(7.5vw, 13vh); }
-  .dgraphs { flex:1; display:grid; gap:10px; min-height:0; grid-template-columns:repeat(6, minmax(0, 1fr)); grid-template-rows:repeat(2, minmax(0, 1fr)); }
-  .dgraphs section { grid-column:span 2; min-width:0; min-height:0; display:flex; flex-direction:column; }
-  .dgraphs section.wide3 { grid-column:span 3; }
+  .dnums { display:grid; grid-template-columns:1fr 1fr 1.3fr 1fr 1fr 1fr 1fr; gap:8px; }
+  .dnums .tile { text-align:center; min-width:0; padding:6px 4px; }
+  .dnums .tile.main { border:2px solid var(--accent); }
+  .dnums .v { font-size:min(4.6vw, 11vh); }
+  .dnums .main .v { font-size:min(6.4vw, 12vh); color:var(--accent); }
+  .dgraphs { flex:1; display:grid; gap:10px; min-height:0; grid-template-columns:repeat(2, minmax(0, 1fr)); grid-template-rows:1.4fr 1fr 1fr; }
+  .dgraphs section { min-width:0; min-height:0; display:flex; flex-direction:column; }
+  .dgraphs section.cad { grid-column:span 2; }
   .dgraphs canvas { position:absolute; inset:0; width:100%; height:100%; }
 
   /* ---------- phone, free ride (no reference): no gap gauge ---------- */
@@ -391,18 +393,20 @@
   <!-- trainer test (a power plan without a route): tiled graphs and countdown -->
   <div id="testDash">
     <div class="dnums">
-      <div class="tile"><div class="label">Time left</div><div class="v" id="dLeft">–</div><div class="sub" id="dLeftSub"></div></div>
+      <div class="tile"><div class="label">Elapsed</div><div class="v" id="dElapsed">–</div><div class="sub" id="dElapsedSub"></div></div>
+      <div class="tile"><div class="label">Remaining</div><div class="v" id="dLeft">–</div><div class="sub" id="dLeftSub"></div></div>
+      <div class="tile main"><div class="label">Cadence, rpm</div><div class="v" id="dCad">–</div><div class="sub" id="dCadSub"></div></div>
       <div class="tile"><div class="label">Power 3 s, W</div><div class="v" id="dPow">–</div><div class="sub" id="dPowSub"></div></div>
-      <div class="tile"><div class="label">Heart rate, bpm</div><div class="v" id="dHr">–</div><div class="sub" id="dHrSub"></div></div>
+      <div class="tile"><div class="label">Heart rate</div><div class="v" id="dHr">–</div><div class="sub" id="dHrSub"></div></div>
       <div class="tile"><div class="label">Breaths / min</div><div class="v" id="dBr">–</div><div class="sub" id="dBrSub"></div></div>
       <div class="tile"><div class="label"><span style="text-transform:none">DFA α1</span></div><div class="v" id="dAlpha">–</div><div class="sub" id="dAlphaSub"></div></div>
     </div>
     <div class="dgraphs">
-      <section class="panel wide3"><h3>Power <span class="ref" style="text-transform:none">· plan dashed</span></h3><div class="grow"><canvas id="dPowC"></canvas></div></section>
-      <section class="panel wide3"><h3>Heart rate</h3><div class="grow"><canvas id="dHrC"></canvas></div></section>
-      <section class="panel"><h3>Breaths / min <span class="ref" style="text-transform:none">· estimate</span></h3><div class="grow"><canvas id="dBrC"></canvas></div></section>
-      <section class="panel"><h3><span style="text-transform:none">DFA α1</span></h3><div class="grow"><canvas id="dAlphaC"></canvas></div></section>
-      <section class="panel"><h3>Heart rate vs power</h3><div class="grow"><canvas id="dScatterC"></canvas></div></section>
+      <section class="panel cad"><h3>Cadence, rpm</h3><div class="grow"><canvas id="dCadC"></canvas></div></section>
+      <section class="panel half"><h3>Power <span style="color:#55D6C2;text-transform:none">delivered</span> <span style="color:#FFD866;text-transform:none">set</span> <span style="color:#D86CFF;text-transform:none">plan dashed</span></h3><div class="grow"><canvas id="dPowC"></canvas></div></section>
+      <section class="panel half"><h3><span style="color:#FF6B6B;text-transform:none">Heart rate</span> &amp; <span style="color:#FFD866;text-transform:none">breaths / min (estimate)</span></h3><div class="grow"><canvas id="dHrC"></canvas></div></section>
+      <section class="panel half"><h3>Heart rate vs power</h3><div class="grow"><canvas id="dScatterC"></canvas></div></section>
+      <section class="panel half"><h3><span style="text-transform:none">DFA α1</span></h3><div class="grow"><canvas id="dAlphaC"></canvas></div></section>
     </div>
   </div>
 </main>

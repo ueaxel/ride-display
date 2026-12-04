@@ -30,7 +30,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '83 · 261203_1720 (test dashboard, breathing estimate)';
+export const APP_VERSION = '84 · 261203_1800 (test screen layout)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -77,7 +77,7 @@ let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = nul
 function newRide() {
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
   S = { power: [], hr: [], cad: [], speed: [], dist: [], ridden: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
-    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], br: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
+    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], br: [], setW: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
     routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
   dfa.reset(); live.alpha1 = null; live.rrPending = [];
@@ -244,7 +244,9 @@ function tick() {
   if (!S.ridden || S.ridden.length !== S.dist.length - 1) S.ridden = S.dist.slice(0, -1);
   S.ridden.push(ridden);
   const oxFresh = oxOn() && now - live.tOx < 5000;
-  for (const k of ['spo2', 'oxPr', 'br', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'hrB', 'alpha1B', 'alpha1BOk', 'rrB', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
+  for (const k of ['spo2', 'oxPr', 'br', 'setW', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'hrB', 'alpha1B', 'alpha1BOk', 'rrB', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
+  // the watts the trainer was last told to hold
+  S.setW.push(links.trainer?.control && ctlMode !== 'off' && ctlSent.kind === 'power' ? ctlSent.v : null);
   S.br.push(brFresh() ? Math.round(live.br * 10) / 10 : null);
   S.spo2.push(oxFresh ? live.spo2 : null); S.oxPr.push(oxFresh ? live.oxPr : null);
   const aFresh = alphaFresh();
@@ -437,13 +439,18 @@ function renderTest(t, you, hr) {
   const total = ref.timeAt(ref.total);
   if (testPlan?.ref !== ref) testPlan = { ref, watts: Array.from({ length: Math.round(total) }, (_, i) => ref.at('p', ref.distAtTime(i + 0.5))) };
   const done = ref.timeAt(Math.min(you ?? 0, ref.total)), left = finished ? 0 : Math.max(0, total - done);
+  $('dElapsed').textContent = fmtTime(S.wall.length ? Math.round((last(S.wall) - S.wall[0]) / 1000) : 0);
+  $('dElapsedSub').textContent = 'since Start';
   $('dLeft').textContent = fmtTime(Math.ceil(left));
   $('dLeftSub').textContent = finished ? 'program finished' : !running ? (t ? 'stopped' : 'press Start') : `of ${fmtTime(Math.round(total))}`;
   const p3 = avgLast(S.power, 3), fresh = Date.now() - live.tPower < 3000;
   $('dPow').textContent = running && p3 != null ? Math.round(p3) : fresh ? Math.round(live.power ?? 0) : '–';
-  $('dPowSub').textContent = left ? `plan ${Math.round(testPlan.watts[Math.min(testPlan.watts.length - 1, Math.floor(done))])} W` : '';
+  const setW = last(S.setW);
+  $('dPowSub').textContent = !left ? '' : running && setW != null ? `set ${setW} W` : `plan ${Math.round(testPlan.watts[Math.min(testPlan.watts.length - 1, Math.floor(done))])} W`;
+  const cad = Date.now() - live.tCad < 3000 ? Math.round(live.cadSensor ?? 0) : fresh && live.cadence != null ? Math.round(live.cadence) : null;
+  $('dCad').textContent = cad ?? '–';
   $('dHr').textContent = hr ?? (links.hr && live.contact === false ? 'no contact' : '–');
-  $('dHrSub').textContent = fresh && live.cadence != null ? `cadence ${Math.round(live.cadence)} rpm` : '';
+  $('dHrSub').textContent = 'bpm';
   $('dBr').textContent = brFresh() ? Math.round(live.br) : '–';
   $('dBrSub').textContent = brFresh() ? 'estimate from H10 ECG' : Date.now() - live.tEcg > 3000 ? 'needs H10 ECG' : live.ecgLong.length < 3900 ? 'collecting…' : 'no clear rhythm';
   const a = alphaOn() && alphaFresh() ? live.alpha1 : null;
@@ -451,10 +458,10 @@ function renderTest(t, you, hr) {
   $('dAlpha').className = 'v' + (a == null ? '' : a >= 0.75 ? ' a-green' : a >= 0.5 ? ' a-amber' : ' a-red') + (a != null && !live.alpha1Ok ? ' a-weak' : '');
   $('dAlphaSub').textContent = a != null && !live.alpha1Ok ? 'unreliable' : '';
   const span = testPlan.watts.length;
-  D.drawSeries($('dPowC'), S.power, { span, color: D.C.power, plan: testPlan.watts, empty: 'Power', pad: 20 });
-  D.drawSeries($('dHrC'), S.hr, { span, color: D.C.hr, empty: 'Heart rate' });
-  D.drawSeries($('dBrC'), S.br || [], { span, color: D.C.accent, empty: 'Appears after ~1 min of H10 ECG' });
-  D.drawAlphaTrace($('dAlphaC'), S, { window: 0 });
+  D.drawSeries($('dCadC'), S.cad, { span, color: D.C.text, empty: 'Cadence' });
+  D.drawSeries($('dPowC'), S.power, { span, color: D.C.power, plan: testPlan.watts, set: S.setW, empty: 'Power', pad: 20 });
+  D.drawSeries($('dHrC'), S.hr, { span, color: D.C.hr, right: { values: S.br || [], color: D.C.accent }, empty: 'Heart rate' });
+  D.drawAlphaTrace($('dAlphaC'), S, { window: span, note: `whole test, ${Math.round(span / 60)} min` });   // same time axis as the others
   D.drawScatter($('dScatterC'), S.power, S.hr, S.power.length - 1, { avg: avgWin });
 }
 
