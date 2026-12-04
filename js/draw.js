@@ -589,6 +589,37 @@ export function drawTrace(canvas, S, { window = 600, maxWatts = null } = {}) {
   if (video) ctx.restore();
 }
 
+// One value over the whole of a test: x = seconds, optionally the plan dashed.
+export function drawSeries(canvas, values, { span, color, plan = null, empty = '', pad = 5 }) {
+  const ctx = fit(canvas);
+  const all = values.concat(plan || []).filter(v => v != null && v > 0);
+  if (!all.length) return message(ctx, empty);
+  const n = Math.max(span, values.length, 2);
+  const box = { L: 38, R: ctx.w - 10, T: 8, B: ctx.h - 20 };
+  if (box.R <= box.L || box.B <= box.T) return;
+  const yr = nice(all.reduce((a, b) => Math.min(a, b)) - pad, all.reduce((a, b) => Math.max(a, b)) + pad, 10);
+  const X = i => box.L + (box.R - box.L) * i / (n - 1), Y = v => box.B - (box.B - box.T) * (v - yr[0]) / (yr[1] - yr[0]);
+  ctx.font = '12px system-ui'; ctx.lineWidth = 1; ctx.strokeStyle = C.grid; ctx.fillStyle = C.muted;
+  for (let j = 0; j <= 4; j++) {
+    const v = yr[0] + (yr[1] - yr[0]) * j / 4;
+    ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillText(Math.round(v), box.L - 5, Y(v) + 4);
+    const min = (n - 1) * j / 4 / 60;
+    ctx.textAlign = j === 0 ? 'left' : j === 4 ? 'right' : 'center'; ctx.fillText(`${Math.round(min)} min`, X((n - 1) * j / 4), ctx.h - 5);
+  }
+  const line = (arr, col, w, dash) => {
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash); ctx.beginPath();
+    let on = false;
+    arr.forEach((v, i) => {
+      if (v == null || !(v > 0)) { on = false; return; }
+      on ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)); on = true;
+    });
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  if (plan) line(plan, C.ghost, 1.5, [6, 4]);
+  line(values, color, 2.5, []);
+}
+
 // The latest step: HR data with the fitted response curve.
 export function drawStepFit(canvas, S, step) {
   const ctx = fit(canvas);
