@@ -134,6 +134,20 @@
   body.chromeless { cursor:none; }
   #vStage { position:absolute; inset:0; }
   #vStage video.flatvideo { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  #dlgCourse { max-width:none; width:min(94vw, 860px); }
+  .cwrap { display:flex; align-items:center; gap:6px; }
+  .cwrap > button { flex:none; padding:6px 10px; font-size:20px; }
+  .cstrip { display:flex; gap:10px; overflow-x:auto; scroll-snap-type:x proximity; padding:6px 2px 10px; flex:1; min-width:0; }
+  .ccourse { flex:none; width:176px; display:flex; flex-direction:column; align-items:flex-start; gap:3px; padding:8px; text-align:left; white-space:normal; scroll-snap-align:center; border-radius:12px; border:2px solid var(--line); }
+  .ccourse canvas { width:100%; height:56px; background:#0b0f14; border-radius:6px; }
+  .ccourse.on { border-color:#00ff00; background:#16301f; }
+  .crides { display:flex; flex-direction:column; gap:6px; max-height:38vh; overflow-y:auto; }
+  .cride { display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:6px 8px; white-space:normal; }
+  .cride canvas { flex:none; width:120px; height:40px; background:#0b0f14; border-radius:6px; }
+  .cride div { display:flex; flex-direction:column; gap:2px; }
+  #vLive { position:absolute; inset:0; background:#000; }
+  #vLive[hidden] { display:none; }
+  #vLive iframe, #vLive video { position:absolute; inset:0; width:100%; height:100%; border:0; object-fit:contain; background:#000; }
   #vStage canvas.sphere { position:absolute; inset:0; width:100%; height:100%; display:none; cursor:grab; touch-action:none; }
   #vStage[data-kind="360"] canvas.sphere { display:block; }
   #vStage[data-kind="360"] video.flatvideo { opacity:0; pointer-events:none; }
@@ -166,12 +180,10 @@
   .vaxis[data-edge=above] span::after { content:' ↑'; }
   .vaxis[data-edge=below] span::after { content:' ↓'; }
   .vaxis:focus-visible { outline:1px solid currentColor; }
-  .vplotinfo { position:absolute; z-index:2; left:calc(var(--v-axis-width, 40px) + 4px); top:16px;
-    display:flex; flex-direction:column; gap:1px; padding:2px 5px; border-radius:5px;
-    background:rgba(11,15,20,.55); pointer-events:none; }
+  .vplotinfo { flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1px 10px; padding:0 18px 0 4px; }
   .vavg { display:flex; flex:none; align-items:center; gap:4px; pointer-events:auto;
     color:#d9dfe9; font-size:10px; white-space:nowrap; }
-  .vghostinfo { display:flex; justify-content:space-between; gap:6px; color:var(--ghost); font-size:10px; white-space:nowrap; text-shadow:0 1px 2px #000; }
+  .vghostinfo { display:flex; justify-content:flex-start; gap:5px; color:var(--ghost); font-size:10px; white-space:nowrap; text-shadow:0 1px 2px #000; }
   .vghostinfo span { color:#d9dfe9; }
   .vghostinfo b { font-weight:600; font-variant-numeric:tabular-nums; }
   #vPowerAvg { width:64px; min-width:0; }
@@ -205,6 +217,13 @@
   body.chromeless .fhead, body.chromeless .grip { opacity:0; }
   .vnums { display:grid; grid-template-columns: repeat(5, 1fr); gap:2px 12px; height:100%; align-content:center; }
   .vnums .label { font-size:10px; }
+  /* tiles: this ride against the reference ride (green = reference / target) */
+  .float[data-panel=tiles] { container-type:size; --cmp-ref:#00ff00; }
+  .vtiles { display:grid; grid-template-columns: 0.85fr 1fr 1fr 1.5fr 1.2fr 0.9fr; grid-template-rows:1fr 1fr; gap:2px 6px; height:100%; padding-top:2px; }
+  .vtiles > div { display:flex; flex-direction:column; justify-content:flex-end; min-width:0; overflow:hidden; }
+  .vtiles .label { font-size:clamp(7px, 1.9cqw, 11px); line-height:1.05; letter-spacing:.02em; text-transform:none; }
+  .vtiles .v { white-space:nowrap; font-size:clamp(14px, min(5.2cqw, 24cqh), 48px); font-weight:700; line-height:1.05; font-variant-numeric:tabular-nums; text-shadow:0 1px 4px #000; }
+  .vtiles .ref .v { color:var(--cmp-ref); }
   .vnums .v { white-space:nowrap; font-size:clamp(18px, 2.6vw, 44px); font-weight:700; line-height:1.05; font-variant-numeric:tabular-nums; text-shadow:0 1px 4px #000; }
   /* no Web Bluetooth (iPhone): no sensor or trainer controls, Play still works */
   body.nobt header #btnHr, body.nobt header #btnHr2, body.nobt header #btnTrainer, body.nobt header #btnCad, body.nobt header #btnOx, body.nobt header #ctlMode, body.nobt header #btnBrake { display:none; }
@@ -343,6 +362,7 @@
     <option value="fixed">Resistance: fixed watts (ERG)</option>
   </select>
   <button id="btnClips" class="vonly">Clips</button>
+  <button id="btnCourse" class="vonly primary">Course…</button>
   <button id="btnPanels" class="vonly">Panels</button>
   <button id="btnLevel" class="vonly" title="Look ahead, set forward, level the horizon">View</button>
   <span class="spacer"></span>
@@ -441,9 +461,12 @@
 <!-- ======================= Mac: full-screen video ======================= -->
 <main id="videoScreen">
   <div id="vStage"></div>
+  <div id="vLive" hidden></div>
   <div class="vmsg" id="vMsg"></div>
   <div id="vPlayback" role="group" aria-label="Profile scrubbing">
     <label title="Move the video and your rider when scrubbing the profile"><input type="checkbox" id="vMoveMe" checked> me too</label>
+    <button id="vFloat" title="Pop the panels out into a small window that stays on top of other apps">⧉ Float</button>
+    <button id="vLiveTv" title="Show a live TV stream behind the panels (PBS NewsHour, any YouTube live, HLS)">📺 Live TV</button>
   </div>
   <section class="float" data-panel="numbers"><div class="fhead">Ride<button class="fclose" title="Hide">×</button></div>
     <div class="fbody"><div class="vnums">
@@ -458,6 +481,10 @@
       <div><div class="label">Distance</div><div class="v" id="vDist">0.00</div><div class="s">km</div></div>
       <div><div class="label">Gap to ghost</div><div class="v" id="vGap">–</div><div class="s" id="vGapS"></div></div>
     </div></div><div class="grip"></div></section>
+  <section class="float" data-panel="tiles"><div class="fhead">Ride vs reference<button class="fclose" title="Hide">×</button></div>
+    <div class="fbody"><div class="vtiles" id="vTiles"></div></div><div class="grip"></div></section>
+  <section class="float" data-panel="program"><div class="fhead">Power setting &amp; output vs time<button class="fclose" title="Hide">×</button></div>
+    <div class="fbody"><canvas id="vProgram"></canvas></div><div class="grip"></div></section>
   <section class="float" data-panel="elev">
     <div class="fhead"><span>Elevation &amp; Power</span>
       <div id="vProfileControls" role="group" aria-label="Elevation and power controls">
@@ -469,15 +496,15 @@
     </div>
     <div class="fbody vprofilebody">
       <div class="vprofilegraph"><canvas id="vElev" role="slider" tabindex="0" aria-label="Ride position"
-        aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" title="Drag to seek. Scroll up or down to zoom the distance axis."></canvas>
+        aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" title="Drag to seek. Scroll in the plot to zoom the distance axis; scroll on the left or right axis to zoom elevation or power (Shift + scroll moves it)."></canvas>
         <button class="vaxis" data-axis="elevation" data-mark="100" role="slider" aria-orientation="vertical" aria-label="Elevation scale at 100 feet" title="Drag up or down to change the elevation scale. Double-click to reset." hidden><span>100</span></button>
         <button class="vaxis" data-axis="elevation" data-mark="1000" role="slider" aria-orientation="vertical" aria-label="Elevation scale at 1,000 feet" title="Drag up or down to change the elevation scale. Double-click to reset." hidden><span>1,000</span></button>
-        <div class="vplotinfo">
-          <label class="vavg" for="vPowerAvg">Power avg <input type="range" id="vPowerAvg" min="1" max="60" value="10" aria-label="Power averaging time in seconds"> <output id="vPowerAvgValue" for="vPowerAvg">10 s</output></label>
-          <div class="vghostinfo" aria-live="off"><span>Ghost ride time</span> <b id="vGhostTime">–</b></div>
-          <div class="vghostinfo"><span>Ghost from start</span> <b id="vGhostDist">–</b></div>
-        </div>
         <button class="vaxis" data-axis="power" data-mark="100" role="slider" aria-orientation="vertical" aria-label="Power scale at 100 watts" title="Drag up or down to change the power scale in both plots. Double-click to reset." hidden><span>100</span></button>
+      </div>
+      <div class="vplotinfo">
+        <label class="vavg" for="vPowerAvg">Power avg <input type="range" id="vPowerAvg" min="1" max="60" value="10" aria-label="Power averaging time in seconds"> <output id="vPowerAvgValue" for="vPowerAvg">10 s</output></label>
+        <div class="vghostinfo" aria-live="off"><span>Ghost ride time</span> <b id="vGhostTime">–</b></div>
+        <div class="vghostinfo"><span>Ghost from start</span> <b id="vGhostDist">–</b></div>
       </div>
     </div><div class="grip"></div>
   </section>
@@ -509,6 +536,21 @@
 </main>
 
 <!-- ======================= dialogs ======================= -->
+<dialog id="dlgCourse">
+  <h2 style="margin-top:0">Select course</h2>
+  <div class="cwrap"><button id="cPrev" aria-label="Scroll left">‹</button><div id="cStrip" class="cstrip"></div><button id="cNext" aria-label="Scroll right">›</button></div>
+  <h3 id="cRidesTitle" style="margin:14px 0 6px">Past rides</h3>
+  <div id="cRides" class="crides"></div>
+  <div class="row" style="justify-content:space-between; margin-top:12px"><button id="cCancel">Cancel</button><button id="cDone" class="primary" disabled>Done</button></div>
+</dialog>
+<dialog id="dlgLive">
+  <h2 style="margin-top:0">Live TV behind the panels</h2>
+  <p class="muted">Paste a link: a YouTube live video (<code>watch?v=…</code>, <code>/live/…</code> or <code>/channel/UC…</code>), an HLS stream (<code>.m3u8</code>), or an <code>.mp4</code>. It plays muted; click it once to turn the sound on. The ride panels stay on top (drag, resize and the Opacity slider work as before).</p>
+  <input id="liveUrl" type="url" placeholder="https://…" style="width:100%" autocomplete="off">
+  <div class="row" style="justify-content:flex-start; flex-wrap:wrap" id="livePresets"></div>
+  <p id="liveNote" class="muted" role="status"></p>
+  <div class="row" style="justify-content:flex-end"><button id="liveStop">Stop TV</button><button id="liveClose">Cancel</button><button id="liveGo" class="primary">Play</button></div>
+</dialog>
 <dialog id="dlgReady">
   <h2 id="readyTitle" style="margin-top:0">Opening the ride…</h2>
   <p id="readyNote" class="muted"></p>
