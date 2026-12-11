@@ -7,7 +7,7 @@ export const bluetoothAvailable = () => !!(navigator.bluetooth && window.isSecur
 // Keeps a Bluetooth device connected: reconnects after drop-outs.
 class BleLink {
   constructor(label, onStatus) {
-    this.label = label; this.onStatus = onStatus; this.device = null; this.wanted = false;
+    this.label = label; this.onStatus = onStatus; this.device = null; this.wanted = false; this.busy = false;
   }
   status(s) { this.state = s; this.onStatus?.(s); }
   async open(options, setup) {
@@ -15,7 +15,11 @@ class BleLink {
     this.setup = setup;
     this.wanted = true;
     this.device.addEventListener('gattserverdisconnected', () => this.reconnect());
-    await this.connect();
+    // one loop at a time: a drop during setup is this loop's to retry, not a second one's
+    this.busy = true;
+    try { await this.connect(); }
+    catch (e) { this.wanted = false; throw e; }
+    finally { this.busy = false; }
   }
   // Android often fails the first GATT connection ("GATT operation failed for
   // unknown reason"); a short pause and a fresh try usually works.
@@ -26,6 +30,7 @@ class BleLink {
       try {
         const server = await this.device.gatt.connect();
         await this.setup(server);
+        if (server.connected === false) throw new Error('disconnected during setup');
         this.status('connected');
         return;
       } catch (e) {
@@ -37,13 +42,17 @@ class BleLink {
     throw err;
   }
   async reconnect() {
-    if (!this.wanted) return;
-    this.status('reconnecting');
-    for (let i = 0; i < 20 && this.wanted; i++) {
-      await new Promise(r => setTimeout(r, Math.min(1000 * 2 ** i, 8000)));
-      try { await this.connect(); return; } catch (e) { /* try again */ }
-    }
-    this.status('lost');
+    if (!this.wanted || this.busy) return;
+    this.busy = true;
+    try {
+      this.status('reconnecting');
+      for (let i = 0; i < 20 && this.wanted; i++) {
+        await new Promise(r => setTimeout(r, Math.min(1000 * 2 ** i, 8000)));
+        if (!this.wanted) return;
+        try { await this.connect(); return; } catch (e) { /* try again */ }
+      }
+      this.status('lost');
+    } finally { this.busy = false; }
   }
   close() { this.wanted = false; try { this.device?.gatt.disconnect(); } catch (e) { /* */ } this.status('off'); }
   get name() { return this.device?.name || this.label; }

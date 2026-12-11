@@ -7,6 +7,7 @@ import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, c
 import { StepFinder } from './hrmodel.js';
 import { RouteMatcher, MovingClock, GpsOdometer } from './ghost.js';
 import * as D from './draw.js';
+import { breathRate } from './breath.js';
 import { buildFit, fitFromZip } from './fitwriter.js';
 import { downloadStreets, saveStreets, loadStreets, deleteStreets } from './streets.js';
 import { initVideoScreen } from './videoscreen.js';
@@ -29,7 +30,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '80 · 261202_2309 (wheel speed sensor)';
+export const APP_VERSION = '85 · 261211_1126 (wheel speed sensor)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -52,7 +53,7 @@ let streetsNote = '';
 const live = { power: null, cadence: null, speed: null, hr: null, tPower: 0, tHr: 0, watts: null, tWatts: 0, fix: null, tFix: 0, cadSensor: null, tCad: 0,
   wheelV: null, wheelM: 0, tWheel: 0,   // wheel speed sensor: m/s, metres not yet counted, last message
   spo2: null, oxPr: null, oxPi: null, tOx: 0, oxWave: [], oxBeat: 0, oxHex: [],
-  alpha1: null, alpha1Art: 0, alpha1Ok: false, tRr: 0, rrPending: [], ecg: [], ecgFs: 130, tEcg: 0, ecgEnd: 0,
+  alpha1: null, alpha1Art: 0, alpha1Ok: false, tRr: 0, rrPending: [], ecg: [], ecgLong: [], br: null, tBr: 0, brAt: 0, brLast: null, ecgFs: 130, tEcg: 0, ecgEnd: 0,
   b: { hr: null, tHr: 0, contact: null, tRr: 0, alpha1: null, alpha1Art: 0, alpha1Ok: false, tAlpha: 0, rrPending: [] } };   // b = the second strap
 const dfaB = new RollingDfa();
 const ddA = new RrDedupe(), ddB = new RrDedupe();   // repeated R-R intervals (a strap that re-sends the latest interval) are not new beats
@@ -77,7 +78,7 @@ let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = nul
 function newRide() {
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
   S = { power: [], hr: [], cad: [], speed: [], dist: [], ridden: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
-    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
+    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], br: [], setW: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
     routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
   dfa.reset(); live.alpha1 = null; live.rrPending = [];
@@ -171,6 +172,7 @@ function tick() {
       onOxData({ kind: 'wave', wave, beat: true, hex: 'demo' });
     }
   }
+  updateBreath(now);
   if (demoGps) { live.fix = demoGps.next(); live.tFix = now; }
   let replayD = null;
   if (replay && running && !finished && ref) {
@@ -248,7 +250,10 @@ function tick() {
   if (!S.ridden || S.ridden.length !== S.dist.length - 1) S.ridden = S.dist.slice(0, -1);
   S.ridden.push(ridden);
   const oxFresh = oxOn() && now - live.tOx < 5000;
-  for (const k of ['spo2', 'oxPr', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'hrB', 'alpha1B', 'alpha1BOk', 'rrB', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
+  for (const k of ['spo2', 'oxPr', 'br', 'setW', 'alpha1', 'alpha1Ok', 'rrArt', 'rr', 'hrB', 'alpha1B', 'alpha1BOk', 'rrB', 'routeLat', 'routeLon', 'routeAlt', 'routeD']) if (!S[k]) S[k] = S.wall.slice(0, -1).map(() => null);   // ride saved by an older version
+  // the watts the trainer was last told to hold
+  S.setW.push(links.trainer?.control && ctlMode !== 'off' && ctlSent.kind === 'power' ? ctlSent.v : null);
+  S.br.push(brFresh() ? Math.round(live.br * 10) / 10 : null);
   S.spo2.push(oxFresh ? live.spo2 : null); S.oxPr.push(oxFresh ? live.oxPr : null);
   const aFresh = alphaFresh();
   S.alpha1.push(aFresh ? Math.round(live.alpha1 * 1000) / 1000 : null); S.alpha1Ok.push(aFresh ? live.alpha1Ok : null);
@@ -417,6 +422,7 @@ function render() {
   const ghost = ref ? Math.min(ref.total, Math.max(0, ref.distAtTime(t - offset))) : null;
   const gapM = last(S.gapM), gapS = finished ? finished.gapS : last(S.gapS);
   const hr = Date.now() - live.tHr < 5000 ? live.hr : null;
+  document.body.classList.toggle('test', isTest());
   const startBtns = [$('btnStart'), $('gStart')];
   for (const b of startBtns) {
     b.textContent = replay && running ? 'Pause' : finished && !S.replay ? 'Finished' : running ? 'Stop' : (S.dist.length && !S.replay ? 'Resume' : 'Start');
@@ -430,6 +436,39 @@ function render() {
   if (mode === 'trainer') renderTrainer(t, you, ghost, gapM, gapS, hr);
   else if (mode === 'video') video?.render({ t, you, ghost, gapM, gapS, hr });
   else renderGhost(t, you, ghost, gapM, gapS, hr);
+}
+
+// A trainer test is a reference with power and no route.
+const isTest = () => mode === 'trainer' && !!ref && ref.hasPower && !ref.hasRoute;
+let testPlan = null;                             // { ref, watts: planned W for each second }
+function renderTest(t, you, hr) {
+  const total = ref.timeAt(ref.total);
+  if (testPlan?.ref !== ref) testPlan = { ref, watts: Array.from({ length: Math.round(total) }, (_, i) => ref.at('p', ref.distAtTime(i + 0.5))) };
+  const done = ref.timeAt(Math.min(you ?? 0, ref.total)), left = finished ? 0 : Math.max(0, total - done);
+  $('dElapsed').textContent = fmtTime(S.wall.length ? Math.round((last(S.wall) - S.wall[0]) / 1000) : 0);
+  $('dElapsedSub').textContent = 'since Start';
+  $('dLeft').textContent = fmtTime(Math.ceil(left));
+  $('dLeftSub').textContent = finished ? 'program finished' : !running ? (t ? 'stopped' : 'press Start') : `of ${fmtTime(Math.round(total))}`;
+  const p3 = avgLast(S.power, 3), fresh = Date.now() - live.tPower < 3000;
+  $('dPow').textContent = running && p3 != null ? Math.round(p3) : fresh ? Math.round(live.power ?? 0) : '–';
+  const setW = last(S.setW);
+  $('dPowSub').textContent = !left ? '' : running && setW != null ? `set ${setW} W` : `plan ${Math.round(testPlan.watts[Math.min(testPlan.watts.length - 1, Math.floor(done))])} W`;
+  const cad = Date.now() - live.tCad < 3000 ? Math.round(live.cadSensor ?? 0) : fresh && live.cadence != null ? Math.round(live.cadence) : null;
+  $('dCad').textContent = cad ?? '–';
+  $('dHr').textContent = hr ?? (links.hr && live.contact === false ? 'no contact' : '–');
+  $('dHrSub').textContent = 'bpm';
+  $('dBr').textContent = brFresh() ? Math.round(live.br) : '–';
+  $('dBrSub').textContent = brFresh() ? 'estimate from H10 ECG' : Date.now() - live.tEcg > 3000 ? 'needs H10 ECG' : live.ecgLong.length < 3900 ? 'collecting…' : 'no clear rhythm';
+  const a = alphaOn() && alphaFresh() ? live.alpha1 : null;
+  $('dAlpha').textContent = a == null ? '–' : a.toFixed(2);
+  $('dAlpha').className = 'v' + (a == null ? '' : a >= 0.75 ? ' a-green' : a >= 0.5 ? ' a-amber' : ' a-red') + (a != null && !live.alpha1Ok ? ' a-weak' : '');
+  $('dAlphaSub').textContent = a != null && !live.alpha1Ok ? 'unreliable' : '';
+  const span = testPlan.watts.length;
+  D.drawSeries($('dCadC'), S.cad, { span, color: D.C.text, empty: 'Cadence' });
+  D.drawSeries($('dPowC'), S.power, { span, color: D.C.power, plan: testPlan.watts, set: S.setW, empty: 'Power', pad: 20 });
+  D.drawSeries($('dHrC'), S.hr, { span, color: D.C.hr, right: { values: S.br || [], color: D.C.accent }, empty: 'Heart rate' });
+  D.drawAlphaTrace($('dAlphaC'), S, { window: span, note: `whole test, ${Math.round(span / 60)} min` });   // same time axis as the others
+  D.drawScatter($('dScatterC'), S.power, S.hr, S.power.length - 1, { avg: avgWin });
 }
 
 function renderTrainer(t, you, ghost, gapM, gapS, hr) {
@@ -475,6 +514,7 @@ function renderTrainer(t, you, ghost, gapM, gapS, hr) {
     $('tGapS').textContent = `${sign(gapS)} s ${gapS >= 0 ? 'ahead' : 'behind'}`;
   } else { g.textContent = '–'; g.className = 'v'; $('tGapS').textContent = ref ? '' : 'no reference'; }
 
+  if (isTest()) return renderTest(t, you, hr);
   const team = ref ? teamAt(t) : [];
   D.drawRoute($('map'), ref, { you, ghost, view: mapView, span: 400, done: you ?? 0, streets: mapStreets(), team });
   $('mapHome').classList.toggle('show', D.isPanned($('map')));
@@ -743,9 +783,12 @@ function resync() {
   render();
 }
 
+const connecting = new Set();                     // a second tap must not start a second connection
 async function bt(key, connect, btn, onData, showAll = false) {
   if (!bluetoothAvailable()) { banner('Bluetooth needs Chrome and an https:// address (Android, Mac or Windows; not iPhone).'); return; }
   if (links[key]) { links[key].close(); links[key] = null; btn.dataset.state = 'off'; btn.textContent = btn.dataset.label; return; }
+  if (connecting.has(key)) return;
+  connecting.add(key);
   try {
     banner('');
     links[key] = await connect(onData, s => { btn.dataset.state = s; }, showAll);
@@ -755,7 +798,7 @@ async function bt(key, connect, btn, onData, showAll = false) {
     btn.dataset.state = 'off';
     links[key] = null;
     if (e.name !== 'NotFoundError') banner(`${btn.textContent}: ${e.message} — make sure no other device (watch, phone, trainer app) is using it over Bluetooth, then tap again.`);
-  }
+  } finally { connecting.delete(key); }
 }
 
 function toggleGps() {
@@ -1155,11 +1198,24 @@ const onEcgData = f => {
     const fs = f.samples.length * 1000 / (f.tEnd - live.ecgEnd);
     if (fs > 100 && fs < 160) live.ecgFs += (fs - live.ecgFs) * 0.1;
   }
+  if (now - live.tEcg > 3000) live.ecgLong.length = 0;          // after a drop-out: no stitching
   live.ecgEnd = f.tEnd; live.tEcg = now;
+  live.ecgLong.push(...f.samples);
+  if (live.ecgLong.length > 7800) live.ecgLong.splice(0, live.ecgLong.length - 7800);   // 60 s
   raw.ecg(f.samples, live.ecgFs, now);
   live.ecg.push(...f.samples);
   if (live.ecg.length > 1300) live.ecg.splice(0, live.ecg.length - 1300);
 };
+// breathing rate from the last minute of H10 ECG, every 5 s
+function updateBreath(now) {
+  if (now - live.brAt < 5000 || now - live.tEcg > 3000) return;
+  live.brAt = now;
+  const r = breathRate(live.ecgLong, live.ecgFs);
+  // shown only when two estimates in a row agree: a lone peak in noise is not a breath
+  if (r && live.brLast != null && Math.abs(r.brpm - live.brLast) <= 4) { live.br = r.brpm; live.tBr = now; }
+  live.brLast = r ? r.brpm : null;
+}
+const brFresh = () => live.br != null && Date.now() - live.tBr < 12000;
 const alphaFresh = () => live.alpha1 != null && Date.now() - (live.tAlpha || 0) < 8000;
 const alphaOn = () => !!(links.hr || demo);
 const onCadData = d => {

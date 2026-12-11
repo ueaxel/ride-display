@@ -589,6 +589,46 @@ export function drawTrace(canvas, S, { window = 600, maxWatts = null } = {}) {
   if (video) ctx.restore();
 }
 
+// One value over the whole of a test: x = seconds, optionally the plan dashed.
+export function drawSeries(canvas, values, { span, color, plan = null, set = null, right = null, empty = '', pad = 5 }) {
+  const ctx = fit(canvas);
+  const all = values.concat(plan || [], set || []).filter(v => v != null && v > 0);
+  if (!all.length) return message(ctx, empty);
+  const n = Math.max(span, values.length, 2);
+  const box = { L: 38, R: ctx.w - (right ? 34 : 10), T: 8, B: ctx.h - 20 };
+  if (box.R <= box.L || box.B <= box.T) return;
+  const yr = nice(all.reduce((a, b) => Math.min(a, b)) - pad, all.reduce((a, b) => Math.max(a, b)) + pad, 10);
+  const X = i => box.L + (box.R - box.L) * i / (n - 1), Y = v => box.B - (box.B - box.T) * (v - yr[0]) / (yr[1] - yr[0]);
+  ctx.font = '12px system-ui'; ctx.lineWidth = 1; ctx.strokeStyle = C.grid; ctx.fillStyle = C.muted;
+  for (let j = 0; j <= 4; j++) {
+    const v = yr[0] + (yr[1] - yr[0]) * j / 4;
+    ctx.beginPath(); ctx.moveTo(box.L, Y(v)); ctx.lineTo(box.R, Y(v)); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillText(Math.round(v), box.L - 5, Y(v) + 4);
+    const min = (n - 1) * j / 4 / 60;
+    ctx.textAlign = j === 0 ? 'left' : j === 4 ? 'right' : 'center'; ctx.fillText(`${Math.round(min)} min`, X((n - 1) * j / 4), ctx.h - 5);
+  }
+  const line = (arr, col, w, dash, Yf = Y) => {
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash); ctx.beginPath();
+    let on = false;
+    arr.forEach((v, i) => {
+      if (v == null || !(v > 0)) { on = false; return; }
+      on ? ctx.lineTo(X(i), Yf(v)) : ctx.moveTo(X(i), Yf(v)); on = true;
+    });
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  if (plan) line(plan, C.ghost, 1.5, [6, 4]);
+  if (set) line(set, C.accent, 2, []);
+  line(values, color, 2.5, []);
+  // a second quantity with its own scale on the right
+  const rv = right ? right.values.filter(v => v != null && v > 0) : [];
+  if (!rv.length) return;
+  const rr = nice(rv.reduce((a, b) => Math.min(a, b)) - 5, rv.reduce((a, b) => Math.max(a, b)) + 5, 10);
+  const YR = v => box.B - (box.B - box.T) * (v - rr[0]) / (rr[1] - rr[0]);
+  ctx.fillStyle = right.color; ctx.textAlign = 'left';
+  for (let j = 0; j <= 4; j++) ctx.fillText(Math.round(rr[0] + (rr[1] - rr[0]) * j / 4), box.R + 5, box.B - (box.B - box.T) * j / 4 + 4);
+  line(right.values, right.color, 2, [], YR);
+}
+
 // The latest step: HR data with the fitted response curve.
 export function drawStepFit(canvas, S, step) {
   const ctx = fit(canvas);
@@ -690,7 +730,7 @@ const ALPHA_COL = a => a >= 0.75 ? C.green : a >= 0.5 ? C.yellow : C.red;
 
 // alpha1 over time, dashed lines at 0.75 (aerobic threshold, VT1) and 0.5 (VT2).
 // Points from windows with too many artifacts are drawn hollow.
-export function drawAlphaTrace(canvas, S, { window = 600, compact = false } = {}) {
+export function drawAlphaTrace(canvas, S, { window = 600, compact = false, note = null } = {}) {
   const ctx = fit(canvas);
   const a = S.alpha1 || [], n = a.length;
   if (!a.some(v => v != null)) return compact ? ctx.clearRect(0, 0, ctx.w, ctx.h) : message(ctx, 'DFA α1 appears after ~2 min of R-R data');
@@ -710,7 +750,7 @@ export function drawAlphaTrace(canvas, S, { window = 600, compact = false } = {}
   }
   ctx.setLineDash([]);
   ctx.fillStyle = C.muted; ctx.textAlign = 'center';
-  if (!compact) ctx.fillText(window ? `last ${Math.round(window / 60)} min` : 'whole ride', (box.L + box.R) / 2, ctx.h - 5);
+  if (!compact) ctx.fillText(note ?? (window ? `last ${Math.round(window / 60)} min` : 'whole ride'), (box.L + box.R) / 2, ctx.h - 5);
   let prev = null;
   for (let i = i0; i < n; i++) {
     const v = a[i];

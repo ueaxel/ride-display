@@ -32,7 +32,7 @@ Wear both a Polar H10 and an HRM 200 (or any two straps). Connect the first with
 
 ## Workouts for the trainer (ramp test, intervals)
 
-`workouts/` has a ramp test (`Ramp_test_100-320W_20W_per_3min.fit`) and `workout.mjs`, which builds a `.fit` file from a plan such as `5@90 ramp(100,320,20,3) 5@80` or `rep(4;4@250 4@120)`. Load it as the reference ride, set Resistance to *ghost power (ERG)*, and the R200 holds the file's watts second by second. See `workouts/README.md`. Two heart-rate tests (steady state and lag) are in the reference list under *Trainer tests*: checklist in `workouts/TESTS.md`. Test: `node tests/check_workouts.mjs`.
+`workouts/` has a ramp test (`Ramp_test_100-320W_20W_per_3min.fit`) and `workout.mjs`, which builds a `.fit` file from a plan such as `5@90 ramp(100,320,20,3) 5@80` or `rep(4;4@250 4@120)`. Load it as the reference ride, set Resistance to *ghost power (ERG)*, and the R200 holds the file's watts second by second. See `workouts/README.md`. Three heart-rate tests (steady state, lag and fast steps) are in the reference list under *Trainer tests*: checklist in `workouts/TESTS.md`. Test: `node tests/check_workouts.mjs`.
 
 ## Heart rate for Strava's older rides
 
