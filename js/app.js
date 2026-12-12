@@ -11,6 +11,9 @@ import { breathRate } from './breath.js';
 import { buildFit, fitFromZip } from './fitwriter.js';
 import { downloadStreets, saveStreets, loadStreets, deleteStreets } from './streets.js';
 import { initVideoScreen } from './videoscreen.js';
+import { initReportScreen } from './reportscreen.js';
+import { initCoursePicker, programSeconds } from './coursepicker.js';
+import { alphaCrossings } from './thresholds.js';
 import { AreaMap, downloadArea, countTiles, tilesInBox, storedTiles } from './areamap.js';
 import { saveRide, listRides, deleteRide } from './myrides.js';
 import { ironStops, findTurnBacks, cutTurnBack, workProfile } from './refedit.js';
@@ -30,7 +33,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '84 · 261203_1800 (test screen layout)';
+export const APP_VERSION = '89 · 261211_1329 (course picker, auto save)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -274,7 +277,7 @@ function tick() {
     S.gapS.push(ref.timeAt(Math.min(dist, ref.total)) - refSec);   // + = ahead
     S.refPower.push(ref.hasPower ? ref.at('p', Math.min(dist, ref.total)) : null);
     S.refHr.push(ref.at('hr', Math.min(dist, ref.total)) || null);
-    if (dist >= ref.total) { finished = { gapS: ref.totalTime - refSec }; saveRide(S, mode, rideState()); stopTrainer(); }
+    if (dist >= ref.total) { finished = { gapS: ref.totalTime - refSec }; saveRide(S, mode, rideState()); stopTrainer(); autoSaveRide(); openReportAfterCourse(); }
     // handlebar: the ghost drifted too far ahead or behind to race, line it up again
     // (not while a stop is being smoothed out: that puts the old gap back itself)
     else if (!indoorMode() && !stopEp && Math.abs(last(S.gapS)) >= AUTO_RESET_S) resync();
@@ -462,7 +465,7 @@ function renderTest(t, you, hr) {
   D.drawSeries($('dPowC'), S.power, { span, color: D.C.power, plan: testPlan.watts, set: S.setW, empty: 'Power', pad: 20 });
   D.drawSeries($('dHrC'), S.hr, { span, color: D.C.hr, right: { values: S.br || [], color: D.C.accent }, empty: 'Heart rate' });
   D.drawAlphaTrace($('dAlphaC'), S, { window: span, note: `whole test, ${Math.round(span / 60)} min` });   // same time axis as the others
-  D.drawScatter($('dScatterC'), S.power, S.hr, S.power.length - 1, { avg: avgWin });
+  D.drawScatter($('dScatterC'), S.power, S.hr, S.power.length - 1, { avg: avgWin, zones: alphaCrossings(S.hr, S.alpha1, S.alpha1Ok) });
 }
 
 function renderTrainer(t, you, ghost, gapM, gapS, hr) {
@@ -513,7 +516,7 @@ function renderTrainer(t, you, ghost, gapM, gapS, hr) {
   D.drawRoute($('map'), ref, { you, ghost, view: mapView, span: 400, done: you ?? 0, streets: mapStreets(), team });
   $('mapHome').classList.toggle('show', D.isPanned($('map')));
   D.drawElevation($('elev'), ref, you, ghost, team);
-  D.drawScatter($('scatter'), S.power, S.hr, S.power.length - 1, { avg: avgWin });
+  D.drawScatter($('scatter'), S.power, S.hr, S.power.length - 1, { avg: avgWin, zones: alphaCrossings(S.hr, S.alpha1, S.alpha1Ok) });
   D.drawTrace($('trace'), S, { window: traceWin });
   const st = steps.steps, sum = steps.summary();
   D.drawStepFit($('stepfit'), S, st[st.length - 1]);
@@ -763,7 +766,8 @@ function toggleStart() {
   if (finished && !S.replay) return;
   if (S.replay) { replay = null; running = false; const at = pos; newRide(); indoor.dist = at; pos = at; offset = -ref.timeAt(at); }   // your own ride from where the replay was
   running = !running;
-  if (!running) { saveRide(S, mode, rideState()); stopTrainer(); }
+  if (!running) { saveRide(S, mode, rideState()); stopTrainer(); autoSaveRide(); }
+  else if (links.hr || links.trainer || links.cad) autoRaw();
   mediaHold(running);
   render();
 }
@@ -786,6 +790,7 @@ async function bt(key, connect, btn, onData, showAll = false) {
   try {
     banner('');
     links[key] = await connect(onData, s => { btn.dataset.state = s; }, showAll);
+    autoRaw();
     btn.title = links[key].name + (links[key].protocol ? ` (${links[key].protocol})` : '');
     btn.textContent = links[key].name;
   } catch (e) {
@@ -896,7 +901,52 @@ function fillRefList() {
     tests.forEach((t, i) => { const o = document.createElement('option'); o.value = 'test:' + i; o.textContent = '＋ ' + t.name; o.title = t.note || ''; g.appendChild(o); });
     sel.appendChild(g);
   }
+  if (library.length) {
+    const g = document.createElement('optgroup'); g.label = 'Rides: this computer and synthetic demos';
+    library.forEach((t, i) => { const o = document.createElement('option'); o.value = 'lib:' + i; o.textContent = '＋ ' + t.name; o.title = t.note || ''; g.appendChild(o); });
+    sel.appendChild(g);
+  }
   sel.value = String(Math.max(-1, Math.min(refs.length - 1, store.get('refIndex', 0))));
+}
+
+// Rides kept next to the app on this computer (local-library/index.json + .fit files, not in git).
+let library = [];
+// local-library/ is yours (not in git); demo-rides/ are synthetic rides of a made-up rider that ship with the app
+for (const dir of ['local-library/', 'demo-rides/']) {
+  fetch(dir + 'index.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : []).then(list => {
+    if (!Array.isArray(list)) return;
+    library.push(...list.map(r => ({ ...r, dir })));
+    if ($('dlgRef').open) fillRefList();
+  }).catch(() => {});
+}
+// The course: the programmed power over time, kept apart from the reference ride, so the
+// power plot can always show the program, whichever past ride you ride against.
+let course = null;                               // { name, file, raw: watts per second, refName }
+async function setCourse(c, refName) {
+  try {
+    const res = await fetch('workouts/' + encodeURIComponent(c.file));
+    if (!res.ok) throw new Error(`Could not load ${c.file}.`);
+    course = { name: c.name, file: c.file, raw: programSeconds(await res.arrayBuffer()), refName: refName ?? ref?.name };
+    store.set('course', { file: c.file, name: c.name, refName: course.refName });
+  } catch (e) { course = null; banner(e.message); }
+  render();
+}
+async function pickCourse(c, rideEntry) {
+  if (rideEntry) await loadLibrary(library.findIndex(r => r.file === rideEntry.file)); else await loadTest(tests.findIndex(t => t.file === c.file));
+  await setCourse(c);
+  $('refInfo').textContent = '';
+}
+{ const saved = store.get('course', null); if (saved) setCourse(saved, saved.refName); }
+async function loadLibrary(i) {
+  const t = library[i];
+  if (!t) return;
+  $('refInfo').textContent = `Loading ${t.name}…`;
+  try {
+    const res = await fetch((t.dir || 'local-library/') + encodeURIComponent(t.file));
+    if (!res.ok) throw new Error(`Could not load ${t.file}.`);
+    $('refUntil').value = '';
+    await loadRefFile(new File([await res.blob()], t.name + '.fit'));
+  } catch (e) { $('refInfo').innerHTML = `<span class="err">${e.message}</span>`; fillRefList(); }
 }
 
 // Routes that come with the app (routes/index.json + .gpx files): pick one
@@ -1437,10 +1487,29 @@ function rawStatus() {
   $('oxRaw').textContent = txt; $('mRawInfo').textContent = txt;
   for (const b of [$('oxRawSave'), $('mRawSave')]) b.disabled = !n;
 }
+let rawSaved = true;                              // the current raw recording has been written to a file
 function toggleRaw() {
   if (raw.on) raw.stop();
-  else if (!raw.count || confirm('Start a new raw recording? The previous one is replaced (save it first if you need it).')) raw.start();
+  else if (!raw.count || rawSaved || confirm('Start a new raw recording? The previous one is replaced (save it first if you need it).')) { raw.start(); rawSaved = false; }
   rawStatus();
+}
+// Raw recording starts by itself when a sensor connects or the ride starts, so no ride is ever
+// missing it. An earlier recording that was never saved is written to a file first.
+function autoRaw() {
+  if (raw.on || demo || demoGps) return;
+  if (raw.count && !rawSaved) saveRaw();
+  raw.start(); rawSaved = false; rawStatus();
+}
+// Finish: the ride (.fit and .csv) and the raw recording are saved by themselves, once.
+let autosavedLen = -1;
+function autoSaveRide() {
+  if (replay || S.replay || demo || demoGps || S.dist.length < 120 || autosavedLen === S.wall.length) return;
+  autosavedLen = S.wall.length;
+  try { downloadFor(S, mode, 'fit', new Blob([buildFit(S, { indoor: indoorMode() })], { type: 'application/vnd.ant.fit' })); }
+  catch (e) { banner('FIT: ' + e.message); }
+  setTimeout(() => downloadFor(S, mode, 'csv', new Blob([csvText(S, steps.steps)], { type: 'text/csv' })), 500);
+  if (raw.count) setTimeout(() => saveRaw(), 1000);
+  setTimeout(() => { banner('Ride saved to Downloads: .fit, .csv and raw .csv'); setTimeout(() => banner(''), 8000); }, 1600);
 }
 function saveRaw() {
   const csv = raw.csv();
@@ -1452,6 +1521,7 @@ function saveRaw() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 600000);
   if (raw.on) raw.stop();   // saving ends the recording: the next one starts empty (this one can be saved again until then)
+  rawSaved = true;
   rawStatus();
 }
 $('oxRec').onclick = $('mRaw').onclick = toggleRaw;
@@ -1495,7 +1565,7 @@ $('mCsv').onclick = saveCsv;
 $('btnFit').onclick = $('mFit').onclick = saveFit;
 $('btnRef').onclick = () => { fillRefList(); showRefInfo(); $('refWatts').value = store.get('gpxWatts', 160); $('dlgRef').showModal(); };
 $('refClose').onclick = () => $('dlgRef').close();
-$('refList').onchange = e => { const v = e.target.value; if (v.startsWith('route:')) loadRoute(+v.slice(6)); else if (v.startsWith('test:')) loadTest(+v.slice(5)); else selectRef(+v); };
+$('refList').onchange = e => { const v = e.target.value; if (v.startsWith('route:')) loadRoute(+v.slice(6)); else if (v.startsWith('test:')) loadTest(+v.slice(5)); else if (v.startsWith('lib:')) loadLibrary(+v.slice(4)); else selectRef(+v); };
 $('refFile').onchange = e => e.target.files[0] && loadRefFile(e.target.files[0]);
 $('refStreets').onclick = () => getStreets();
 $('refDelete').onclick = () => {
@@ -1613,11 +1683,25 @@ video = initVideoScreen({
   get running() { return running; }, get finished() { return finished; }, get clock() { return clock; },
   get steps() { return steps; }, get links() { return links; }, get live() { return live; }, get odo() { return odo; },
   get ctlMode() { return ctlMode; }, get rider() { return rider; },
+  get course() { return course && ref && course.refName === ref.name ? course : null; },
   // position now, between the 1-s ticks (smooth video)
   posNow() { return live.moving && running && !finished ? pos + (live.speedNow || 0) * Math.min(1.5, (Date.now() - lastTickAt) / 1000) : pos; },
   get braking() { return braking; }, workVsGhost, teamAt: () => (ref ? teamAt(clock.seconds) : []),
   setMode, switchRef, jumpGhostTo, get replaying() { return !!replay; }, render: () => render(), banner, $, fmtTime, sign, gapClass, avgLast, last,
 });
+initCoursePicker({
+  $, onPick: pickCourse,
+  courses: () => tests.map(t => ({ ...t, url: 'workouts/' + encodeURIComponent(t.file) })),
+  rides: () => library.map(r => ({ ...r, url: (r.dir || 'local-library/') + encodeURIComponent(r.file) })),
+  current: () => course,
+});
+// The analysis screen: this ride against the course and the earlier rides of it. It opens by itself when the course is done.
+const report = initReportScreen({
+  $, course: () => course, rides: () => library.map(r => ({ ...r, url: (r.dir || 'local-library/') + encodeURIComponent(r.file) })),
+  today: () => S && S.power.length >= 60 ? { start: S.wall[0], series: {
+    power: S.power, hr: S.hr, alpha: S.alpha1.map((v, i) => (S.alpha1Ok[i] ? v : null)), ok: S.alpha1.map((v, i) => v != null && !!S.alpha1Ok[i]) } } : null,
+});
+function openReportAfterCourse() { if (course && !replay && !S.replay && !demo && !demoGps && indoorMode()) setTimeout(() => report.open(), 1500); }
 newRide();
 if (refs.length && store.get('refIndex', 0) >= 0) selectRef(Math.max(0, Math.min(refs.length - 1, store.get('refIndex', 0))));
 restoreRide();
@@ -1630,4 +1714,4 @@ setInterval(() => { if (mode === 'ghost' && !running && ref && live.fix && Date.
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // for tests: run n seconds at once
-window.__rideDisplay = { onHrData, onHr2Data, beats, hrLog, showStraps, setWatch: w => { watchData = w; }, fastForward(n) { quiet = true; for (let i = 0; i < n; i++) tick(); quiet = false; render(); }, setMode, toggleDemo, toggleStart, get state() { return { S, ref, steps, clock, pos, odo, video, area, trail, refTrail, offset, outPower, settings, refs }; }, resync, restoreRide, newRide, teamAt: () => (ref ? teamAt(clock.seconds) : []), showRides, getArea, selectRef, buildFit: () => Array.from(buildFit(S, { indoor: indoorMode() })), links, live, setCtlMode };
+window.__rideDisplay = { get course() { return course; }, onHrData, onHr2Data, beats, hrLog, showStraps, setWatch: w => { watchData = w; }, fastForward(n) { quiet = true; for (let i = 0; i < n; i++) tick(); quiet = false; render(); }, setMode, toggleDemo, toggleStart, get state() { return { S, ref, steps, clock, pos, odo, video, area, trail, refTrail, offset, outPower, settings, refs }; }, resync, restoreRide, newRide, teamAt: () => (ref ? teamAt(clock.seconds) : []), showRides, getArea, selectRef, buildFit: () => Array.from(buildFit(S, { indoor: indoorMode() })), links, live, setCtlMode };

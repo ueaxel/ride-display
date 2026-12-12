@@ -301,14 +301,14 @@ function tickStep(span, divisions) {
 }
 
 // Whole-ride elevation and power share a route-distance axis.
-export function drawElevationPlain(canvas, ref, { you, ghost, team, rider, reference, elevation, watts, distanceRange, fmtTime }) {
+export function drawElevationPlain(canvas, ref, { you, ghost, team, rider, reference, setPower = null, elevation, watts, wattsLow = 0, distanceRange, fmtTime }) {
   const ctx = fit(canvas), { L, R, T, B } = videoProfileBox(ctx.w, ctx.h);
   if (!ref?.total || R <= L || B - T < 22) return null;
   const [start, end] = distanceRange, span = end - start;
   const X = d => L + (R - L) * (d - start) / span;
   const project = ([lo, hi]) => value => B - (B - T) * (value - lo) / (hi - lo);
   const altY = elevation ? project(elevation) : () => B;
-  const wattsY = project([0, watts]);
+  const wattsY = project([wattsLow, wattsLow + watts]);
   const mark = (value, y) => ({
     y: Math.max(T + 3, Math.min(B - 3, y(value))),
     edge: y(value) < T ? 'above' : y(value) > B ? 'below' : '',
@@ -339,7 +339,7 @@ export function drawElevationPlain(canvas, ref, { you, ghost, team, rider, refer
     }
   }
   if (elevation) axis(elevation, altY, L, marks.elevation, 'Elevation (ft)', true);
-  if (marks.power) axis([0, watts], wattsY, R, marks.power, `Power (W) · 0–${Math.round(watts)}`, false);
+  if (marks.power) axis([wattsLow, wattsLow + watts], wattsY, R, marks.power, `Power (W) · ${Math.round(wattsLow)}–${Math.round(wattsLow + watts)}`, false);
 
   function firstSampleAt(distances, d) {
     let lo = 0, hi = distances.length;
@@ -365,6 +365,11 @@ export function drawElevationPlain(canvas, ref, { you, ghost, team, rider, refer
     ctx.lineTo(R, B); ctx.closePath();
     ctx.fillStyle = 'rgba(200,205,215,0.5)'; ctx.fill();
     ctx.strokeStyle = 'rgba(235,240,248,0.95)'; ctx.lineWidth = 1.8; ctx.stroke();
+  }
+  if (setPower) {                                       // the programmed (set) power: clean green steps, behind the ghost ride
+    ctx.save(); ctx.strokeStyle = '#00ff00'; ctx.lineWidth = 2; ctx.globalAlpha = 0.9; ctx.beginPath();
+    visibleLine(setPower.distance, setPower.power, wattsY);
+    ctx.stroke(); ctx.restore();
   }
   if (reference) {
     ctx.save(); ctx.globalAlpha = 0.45;                 // the ghost's power sits behind the elevation
@@ -476,7 +481,7 @@ function gridAxes(ctx, box, xr, xs, yr, ys, xlab, ylab) {
 const nice = (lo, hi, step) => [Math.floor(lo / step) * step, Math.ceil(hi / step) * step];
 
 // HR against rolling average power, with both series sharing the same axes.
-export function drawScatter(canvas, power, hr, now, { avg = 10, comparison = null } = {}) {
+export function drawScatter(canvas, power, hr, now, { avg = 10, comparison = null, zones = null } = {}) {
   const ctx = fit(canvas);
   function points(power, hr, now) {
     const pts = [];
@@ -500,6 +505,7 @@ export function drawScatter(canvas, power, hr, now, { avg = 10, comparison = nul
   for (const series of [you, theirs]) {
     for (const [p, h] of series) { p1 = Math.max(p1, p); h0 = Math.min(h0, h); h1 = Math.max(h1, h); }
   }
+  if (zones) for (const k of ['aet', 'ant']) if (zones[k] != null) { h0 = Math.min(h0, zones[k] - (zones[k + 'Err'] ?? 10) - 2); h1 = Math.max(h1, zones[k] + (zones[k + 'Err'] ?? 10) + 2); }   // the zones stay in view
   const xr = comparison ? [0, comparison.maxWatts] : nice(0, p1 * 1.05, 50);
   const yr = nice(h0 - 3, h1 + 3, 20), xs = comparison ? tickStep(xr[1], 6) : 50;
   const box = { L: 46, R: ctx.w - 12, T: comparison ? 22 : 10, B: ctx.h - 38 };
@@ -508,6 +514,30 @@ export function drawScatter(canvas, power, hr, now, { avg = 10, comparison = nul
   gridAxes(ctx, box, xr, xs, yr, 20, powerLabel, 'Heart rate (bpm)');
   const X = p => box.L + (box.R - box.L) * (p - xr[0]) / (xr[1] - xr[0]);
   const Y = h => box.B - (box.B - box.T) * (h - yr[0]) / (yr[1] - yr[0]);
+  // Heart-rate zones from the α1 thresholds as a faint background: green below the aerobic
+  // threshold, amber up to the anaerobic one, red above. The edges are soft by the assumed
+  // error of each threshold in this ride (at most 10 bpm).
+  if (zones && (zones.aet != null || zones.ant != null)) {
+    const pos = h => Math.max(0, Math.min(1, (Y(h) - box.T) / (box.B - box.T)));
+    const GRN = 'rgba(74,232,88,0.10)', AMB = 'rgba(255,216,102,0.13)', RED = 'rgba(232,82,74,0.15)';
+    const e = v => Math.max(0, Math.min(10, v ?? 10));
+    const edges = [];                                           // from the top (high heart rate) down
+    if (zones.ant != null) edges.push([zones.ant, e(zones.antErr), RED, zones.aet != null ? AMB : GRN]);
+    if (zones.aet != null) edges.push([zones.aet, e(zones.aetErr), AMB, GRN]);
+    const g = ctx.createLinearGradient(0, box.T, 0, box.B);
+    g.addColorStop(0, edges[0][2]);
+    for (const [h, err, above, below] of edges) {
+      g.addColorStop(pos(h + err), above); g.addColorStop(pos(h - err), below);
+    }
+    g.addColorStop(1, edges[edges.length - 1][3]);
+    ctx.fillStyle = g; ctx.fillRect(box.L, box.T, box.R - box.L, box.B - box.T);
+    ctx.font = '9px system-ui'; ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(201,209,220,0.65)';
+    for (const [name, h, err] of [['AnT', zones.ant, zones.antErr], ['AeT', zones.aet, zones.aetErr]]) {
+      if (h == null) continue;
+      const y = Y(h);
+      if (y > box.T + 6 && y < box.B - 2) ctx.fillText(`${name} ${h} ±${Math.round(e(err))}`, box.R - 3, y - 2);
+    }
+  }
   const paint = (series, color, radius) => {
     for (const [p, h, age] of series) {
       ctx.globalAlpha = comparison ? Math.max(0.17, Math.exp(-age / 165)) : 1;
@@ -878,4 +908,45 @@ export function drawHrTraces(canvas, sets) {
     ctx.stroke();
     ctx.fillStyle = x.color; ctx.fillRect(lx, 5, 10, 10); ctx.fillStyle = C.muted; ctx.fillText(x.label, lx + 14, 14); lx += 20 + ctx.measureText(x.label).width;
   }
+}
+
+// Power setting (the programmed ride) and your output against time, the whole ride.
+// planned: watts per second of the programmed ride; output: your watts per second (null = gap);
+// now: seconds ridden so far.
+export function drawProgram(canvas, { planned = [], output = [], now = 0, maxWatts = 300, settingColor = '#00ff00' } = {}) {
+  const ctx = fit(canvas);
+  const total = Math.max(60, planned.length - 1, output.length - 1);
+  if (planned.length < 2 && output.length < 3) return message(ctx, 'Power setting & output vs time');
+  const box = { L: 40, R: ctx.w - 12, T: 22, B: ctx.h - 22 };
+  if (box.R <= box.L || box.B <= box.T) return;
+  const X = s => box.L + (box.R - box.L) * s / total, Y = w => box.B - (box.B - box.T) * Math.min(w, maxWatts) / maxWatts;
+  ctx.font = '11px system-ui'; ctx.lineWidth = 1; ctx.strokeStyle = C.grid;
+  for (let j = 0; j <= 4; j++) {
+    const y = box.B - (box.B - box.T) * j / 4;
+    ctx.beginPath(); ctx.moveTo(box.L, y); ctx.lineTo(box.R, y); ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.textAlign = 'right'; ctx.fillText(Math.round(maxWatts * j / 4), box.L - 5, y + 4);
+  }
+  const stepMin = [1, 2, 5, 10, 15, 20, 30, 60].find(m => total / 60 / m <= 8) || 120;
+  ctx.textAlign = 'center';
+  for (let m = 0; m * 60 <= total; m += stepMin) ctx.fillText(`${m}`, X(m * 60), box.B + 14);
+  ctx.textAlign = 'right'; ctx.fillText('min', box.R, box.B + 14);
+  const line = (arr, color, width, dash = []) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash); ctx.beginPath();
+    const step = Math.max(1, Math.floor(arr.length / (box.R - box.L)));
+    let on = false;
+    for (let i = 0; i < arr.length; i += step) {
+      const v = arr[i];
+      if (!Number.isFinite(v)) { on = false; continue; }
+      on ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)); on = true;
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  ctx.save(); ctx.beginPath(); ctx.rect(box.L, box.T - 1, box.R - box.L, box.B - box.T + 2); ctx.clip();
+  line(planned, settingColor, 2);
+  line(output, C.accent, 1.5);
+  if (now > 0) { ctx.strokeStyle = C.teal; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(now), box.T); ctx.lineTo(X(now), box.B); ctx.stroke(); }
+  ctx.restore();
+  ctx.font = '11px system-ui'; ctx.textAlign = 'left';
+  ctx.fillStyle = settingColor; ctx.fillText('setting', box.L, 13);
+  ctx.fillStyle = C.accent; ctx.fillText('output', box.L + 56, 13);
 }
