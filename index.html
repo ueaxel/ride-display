@@ -134,6 +134,27 @@
   body.chromeless { cursor:none; }
   #vStage { position:absolute; inset:0; }
   #vStage video.flatvideo { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  /* ---------- analysis screen (after a course) ---------- */
+  #reportScreen { display:none; position:fixed; inset:0; z-index:200; background:var(--bg); flex-direction:column; }
+  body.reporting #reportScreen { display:flex; }
+  #reportScreen .rphead { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  #reportScreen .rphead h2 { margin:0; font-size:20px; } #reportScreen .rphead .sub { color:var(--muted); font-size:13px; flex:1; }
+  #rpBody { flex:1; overflow-y:auto; padding:14px 16px 40px; display:flex; flex-direction:column; gap:14px; }
+  .rpbox { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px 14px; }
+  .rpbox h3 { margin:0 0 8px; font-size:13px; font-weight:600; color:var(--muted); letter-spacing:.05em; text-transform:uppercase; }
+  .rplist { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:7px; font-size:15px; line-height:1.4; }
+  .rplist li { padding-left:18px; position:relative; } .rplist li::before { content:''; position:absolute; left:2px; top:.55em; width:9px; height:9px; border-radius:50%; background:#6a7686; }
+  .rplist li.rgood::before { background:var(--green); } .rplist li.rwarn::before { background:var(--yellow); }
+  .rptiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; }
+  .rptile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:8px 12px; }
+  .rptile .v { font-size:clamp(26px, 3vw, 40px); font-weight:700; font-variant-numeric:tabular-nums; line-height:1.1; } .rptile .sub { color:var(--muted); font-size:13px; min-height:17px; }
+  .rpplots { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:14px; }
+  .rpplot { display:flex; flex-direction:column; } .rpplot canvas { width:100%; height:260px; }
+  .rplegend { display:flex; flex-wrap:wrap; gap:16px; font-size:13px; color:var(--muted); margin-top:-6px; }
+  .rplegend i { display:inline-block; width:18px; height:4px; border-radius:2px; margin-right:6px; vertical-align:middle; }
+  .rptable { border-collapse:collapse; width:100%; font-size:14px; font-variant-numeric:tabular-nums; }
+  .rptable th, .rptable td { text-align:left; padding:5px 10px; border-bottom:1px solid var(--line); } .rptable td.short { color:#6a7686; }
+  .rpnote { color:var(--muted); font-size:13px; line-height:1.45; margin:8px 0 0; }
   #dlgCourse { max-width:none; width:min(94vw, 860px); }
   .cwrap { display:flex; align-items:center; gap:6px; }
   .cwrap > button { flex:none; padding:6px 10px; font-size:20px; }
@@ -363,6 +384,7 @@
   </select>
   <button id="btnClips" class="vonly">Clips</button>
   <button id="btnCourse" class="vonly primary">Course…</button>
+  <button id="btnReport" class="vonly" title="This ride against the course and the earlier rides of it">📊 Analysis</button>
   <button id="btnPanels" class="vonly">Panels</button>
   <button id="btnLevel" class="vonly" title="Look ahead, set forward, level the horizon">View</button>
   <span class="spacer"></span>
@@ -533,6 +555,12 @@
     <canvas id="vSyncMap"></canvas>
     <div class="row" style="justify-content:flex-end"><button id="vSyncStart" class="primary">Ride starts here</button><button id="vSyncDone">Done</button></div>
   </div>
+</main>
+
+<!-- ======================= analysis after the course ======================= -->
+<main id="reportScreen">
+  <div class="rphead"><h2 id="rpTitle">Ride analysis</h2><div class="sub" id="rpSub"></div><button id="rpClose" class="primary">Close</button></div>
+  <div id="rpBody"></div>
 </main>
 
 <!-- ======================= dialogs ======================= -->

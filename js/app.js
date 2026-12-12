@@ -11,6 +11,7 @@ import { breathRate } from './breath.js';
 import { buildFit, fitFromZip } from './fitwriter.js';
 import { downloadStreets, saveStreets, loadStreets, deleteStreets } from './streets.js';
 import { initVideoScreen } from './videoscreen.js';
+import { initReportScreen } from './reportscreen.js';
 import { initCoursePicker, programSeconds } from './coursepicker.js';
 import { alphaCrossings } from './thresholds.js';
 import { AreaMap, downloadArea, countTiles, tilesInBox, storedTiles } from './areamap.js';
@@ -276,7 +277,7 @@ function tick() {
     S.gapS.push(ref.timeAt(Math.min(dist, ref.total)) - refSec);   // + = ahead
     S.refPower.push(ref.hasPower ? ref.at('p', Math.min(dist, ref.total)) : null);
     S.refHr.push(ref.at('hr', Math.min(dist, ref.total)) || null);
-    if (dist >= ref.total) { finished = { gapS: ref.totalTime - refSec }; saveRide(S, mode, rideState()); stopTrainer(); autoSaveRide(); }
+    if (dist >= ref.total) { finished = { gapS: ref.totalTime - refSec }; saveRide(S, mode, rideState()); stopTrainer(); autoSaveRide(); openReportAfterCourse(); }
     // handlebar: the ghost drifted too far ahead or behind to race, line it up again
     // (not while a stop is being smoothed out: that puts the old gap back itself)
     else if (!indoorMode() && !stopEp && Math.abs(last(S.gapS)) >= AUTO_RESET_S) resync();
@@ -901,7 +902,7 @@ function fillRefList() {
     sel.appendChild(g);
   }
   if (library.length) {
-    const g = document.createElement('optgroup'); g.label = 'My trainer rides (this computer)';
+    const g = document.createElement('optgroup'); g.label = 'Rides: this computer and synthetic demos';
     library.forEach((t, i) => { const o = document.createElement('option'); o.value = 'lib:' + i; o.textContent = '＋ ' + t.name; o.title = t.note || ''; g.appendChild(o); });
     sel.appendChild(g);
   }
@@ -910,10 +911,14 @@ function fillRefList() {
 
 // Rides kept next to the app on this computer (local-library/index.json + .fit files, not in git).
 let library = [];
-fetch('local-library/index.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : []).then(list => {
-  library = Array.isArray(list) ? list : [];
-  if ($('dlgRef').open) fillRefList();
-}).catch(() => {});
+// local-library/ is yours (not in git); demo-rides/ are synthetic rides of a made-up rider that ship with the app
+for (const dir of ['local-library/', 'demo-rides/']) {
+  fetch(dir + 'index.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : []).then(list => {
+    if (!Array.isArray(list)) return;
+    library.push(...list.map(r => ({ ...r, dir })));
+    if ($('dlgRef').open) fillRefList();
+  }).catch(() => {});
+}
 // The course: the programmed power over time, kept apart from the reference ride, so the
 // power plot can always show the program, whichever past ride you ride against.
 let course = null;                               // { name, file, raw: watts per second, refName }
@@ -937,7 +942,7 @@ async function loadLibrary(i) {
   if (!t) return;
   $('refInfo').textContent = `Loading ${t.name}…`;
   try {
-    const res = await fetch('local-library/' + encodeURIComponent(t.file));
+    const res = await fetch((t.dir || 'local-library/') + encodeURIComponent(t.file));
     if (!res.ok) throw new Error(`Could not load ${t.file}.`);
     $('refUntil').value = '';
     await loadRefFile(new File([await res.blob()], t.name + '.fit'));
@@ -1687,9 +1692,16 @@ video = initVideoScreen({
 initCoursePicker({
   $, onPick: pickCourse,
   courses: () => tests.map(t => ({ ...t, url: 'workouts/' + encodeURIComponent(t.file) })),
-  rides: () => library.map(r => ({ ...r, url: 'local-library/' + encodeURIComponent(r.file) })),
+  rides: () => library.map(r => ({ ...r, url: (r.dir || 'local-library/') + encodeURIComponent(r.file) })),
   current: () => course,
 });
+// The analysis screen: this ride against the course and the earlier rides of it. It opens by itself when the course is done.
+const report = initReportScreen({
+  $, course: () => course, rides: () => library.map(r => ({ ...r, url: (r.dir || 'local-library/') + encodeURIComponent(r.file) })),
+  today: () => S && S.power.length >= 60 ? { start: S.wall[0], series: {
+    power: S.power, hr: S.hr, alpha: S.alpha1.map((v, i) => (S.alpha1Ok[i] ? v : null)), ok: S.alpha1.map((v, i) => v != null && !!S.alpha1Ok[i]) } } : null,
+});
+function openReportAfterCourse() { if (course && !replay && !S.replay && !demo && !demoGps && indoorMode()) setTimeout(() => report.open(), 1500); }
 newRide();
 if (refs.length && store.get('refIndex', 0) >= 0) selectRef(Math.max(0, Math.min(refs.length - 1, store.get('refIndex', 0))));
 restoreRide();

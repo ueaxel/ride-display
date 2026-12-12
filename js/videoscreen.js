@@ -899,11 +899,39 @@ export function initVideoScreen(api) {
   let lastState = null;
   function render(state) { lastState = state; draw(); }
   // the course's set power on the distance axis of the reference (same seconds)
+  // The ride may start earlier or later than the program, so the first step is the anchor:
+  // find where the set power first jumps, find the same jump in the reference's power, and
+  // slide the green line by the difference (the start stays free).
+  function firstStep(values, from, mid) {
+    for (let i = from; i < values.length; i++) if (values[i] >= mid) return i;
+    return -1;
+  }
+  const stepShift = new WeakMap();
+  function setPowerShift(raw, data) {
+    if (stepShift.has(raw) && stepShift.get(raw).data === data) return stepShift.get(raw).shift;
+    let shift = 0;
+    const base = raw[0], jump = raw.findIndex(w => Number.isFinite(w) && Math.abs(w - base) >= 30);
+    if (jump > 0 && data?.raw?.length) {
+      const up = raw[jump] > base, mid = (base + raw[jump]) / 2;
+      const ride = [];                                           // 5 s average of the reference's power
+      for (let i = 0; i < data.raw.length; i++) {
+        let sum = 0, n = 0;
+        for (let k = Math.max(0, i - 4); k <= i; k++) if (Number.isFinite(data.raw[k])) { sum += data.raw[k]; n++; }
+        ride.push(n ? (up ? sum / n : -sum / n) : -Infinity);
+      }
+      const hit = firstStep(ride, 0, up ? mid : -mid);
+      if (hit >= 0) shift = hit - 2 - jump;                       // -2: the average lags half its window
+    }
+    stepShift.set(raw, { data, shift });
+    return shift;
+  }
   function setPowerLine(data) {
     const raw = api.course?.raw;
     if (!raw || !data?.distance) return null;
-    const n = Math.min(raw.length, data.distance.length);
-    return n > 1 ? { distance: data.distance.slice(0, n), power: raw.slice(0, n) } : null;
+    const shift = setPowerShift(raw, data), n = data.distance.length;
+    const power = [];
+    for (let i = 0; i < n; i++) { const j = i - shift; power.push(raw[j < 0 ? 0 : j] ?? raw[raw.length - 1]); }
+    return n > 1 ? { distance: data.distance.slice(0, n), power } : null;
   }
   function drawProfile() {
     const ref = api.ref, { you, ghost } = lastState, data = referenceData(ref);
