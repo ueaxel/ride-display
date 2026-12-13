@@ -26,6 +26,8 @@ import { watchHr } from './watchfit.js';
 import { RrDedupe, BeatCoverage } from './rrdedupe.js';
 
 const $ = id => document.getElementById(id);
+const SIMPLE = !/[?&#]full\b/.test(location.href);
+if (SIMPLE) document.body.classList.add('simple');
 const store = {
   get(k, dflt = null) { try { const v = localStorage.getItem(k); return v === null ? dflt : JSON.parse(v); } catch (e) { return dflt; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -33,7 +35,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '91 · 261213_1150 (offline cache serves one consistent version)';
+export const APP_VERSION = '92 · 261213_1215 (simple handlebar screen: top bar always visible, map stays in its box)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -433,7 +435,7 @@ function render() {
     b.classList.toggle('primary', !running && !finished);
   }
   // phone while riding: map fills the screen, numbers float on top, top bar hidden
-  const ridingNow = mode === 'ghost' && running && !finished;
+  const ridingNow = !SIMPLE && mode === 'ghost' && running && !finished;
   if (document.body.classList.contains('riding') !== ridingNow) document.body.classList.toggle('riding', ridingNow);
   syncSliders(ghost);
   if (mode === 'trainer') renderTrainer(t, you, ghost, gapM, gapS, hr);
@@ -1563,6 +1565,8 @@ $('ridesClose').onclick = () => $('dlgRides').close();
 $('mArea').onclick = () => { $('dlgMenu').close(); showArea(); };
 $('area5').onclick = () => getArea(5); $('area10').onclick = () => getArea(10);
 $('areaClose').onclick = () => $('dlgArea').close();
+// Simple handlebar screen is the default: the top bar with the sensor buttons never hides and the map
+// stays in its own box, so nothing can get stuck under a full-screen map. Add ?full to the address for the old layout.
 let peekTimer = null;
 $('gPeek').onclick = () => {           // riding layout: show the top bar for a few seconds
   document.body.classList.add('peek'); clearTimeout(peekTimer);
