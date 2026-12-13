@@ -326,6 +326,13 @@
   /* track and rider dots, above the numbers; touches go through to what is underneath */
   #ghost > #gTop { position:absolute; z-index:6; pointer-events:none; }
 
+  /* ---------- phone, simple screen (default): only what you need on the bike ---------- */
+  body.simple[data-mode=ghost] #btnOpenRide, body.simple[data-mode=ghost] #btnOx, body.simple[data-mode=ghost] #btnFull,
+  body.simple[data-mode=ghost] #btnHr2, body.simple[data-mode=ghost] .banner { display:none !important; }
+  body.simple[data-mode=ghost] #gmapWrap { min-height:200px; }
+  body.simple[data-mode=ghost] header button { padding:12px 12px; }
+  body.simple[data-mode=ghost] header .chip[data-short]::after { font-size:17px; }
+
   dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:16px; max-width:520px; width:92vw; }
   dialog::backdrop { background:rgba(0,0,0,.6); }
   dialog label { display:block; margin:10px 0 4px; color:var(--muted); font-size:14px; }
