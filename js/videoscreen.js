@@ -7,10 +7,14 @@ import { ClipNet } from './junctions.js';
 import { buildClips, pairByHand, linkChapters, loadClips, saveClip, deleteClip, filesInFolder, folderPickerAvailable, saveMisc, loadMisc } from './clips.js';
 import { downloadStreets, saveStreets, loadStreets } from './streets.js';
 import * as D from './draw.js';
+import { alphaCrossings } from './thresholds.js';
 import { chooseLibrary, libraryFolder, scanLibrary, setValidated } from './library.js';
 import { listOnline } from './online.js';
+import { initLiveTv, PRESETS } from './livetv.js';
 
 const DEFAULT_LAYOUT = {
+  tiles: { x: 0.012, y: 0.085, w: 0.5, h: 0.2, on: false },
+  program: { x: 0.3, y: 0.55, w: 0.4, h: 0.3, on: false },
   numbers: { x: 0.012, y: 0.085, w: 0.44, h: 0.17, on: true },
   elev: { x: 0.735, y: 0.25, w: 0.255, h: 0.25, on: true },
   map: { x: 0.735, y: 0.52, w: 0.255, h: 0.46, on: true },
@@ -21,6 +25,8 @@ const DEFAULT_LAYOUT = {
 // phones (small screen, landscape): numbers on top, map and elevation on the
 // right, the plots off, so the video stays visible
 const PHONE_LAYOUT = {
+  tiles: { x: 0.01, y: 0.12, w: 0.62, h: 0.36, on: false },
+  program: { x: 0.01, y: 0.6, w: 0.3, h: 0.38, on: false },
   numbers: { x: 0.01, y: 0.12, w: 0.62, h: 0.36, on: true },
   elev: { x: 0.65, y: 0.13, w: 0.34, h: 0.365, on: true },
   map: { x: 0.65, y: 0.52, w: 0.34, h: 0.46, on: true },
@@ -29,8 +35,23 @@ const PHONE_LAYOUT = {
 };
 const isPhone = () => Math.min(window.innerWidth, window.innerHeight) < 500;
 
+// the Float window (Chrome's document picture-in-picture): a small always-on-top
+// window with the panels, over any other app (VLC, a streaming site, ...)
+// from the template (982 x 680): twelve tiles on top, setting/output vs time and HR vs power below
+const PIP_LAYOUT = {
+  tiles: { x: 0.005, y: 0, w: 0.985, h: 0.282, on: true },
+  program: { x: 0.011, y: 0.293, w: 0.479, h: 0.66, on: true },
+  scatter: { x: 0.505, y: 0.293, w: 0.479, h: 0.66, on: true },
+  numbers: { x: 0, y: 0, w: 1, h: 0.34, on: false },
+  elev: { x: 0, y: 0.34, w: 0.58, h: 0.4, on: false },
+  map: { x: 0.58, y: 0.34, w: 0.42, h: 0.66, on: false },
+  trace: { x: 0, y: 0.74, w: 0.58, h: 0.26, on: false },
+};
+
 export function initVideoScreen(api) {
-  const { $ } = api;
+  // panels move into the Float window, so look in both documents
+  let pipWin = null, mainLayout = null;
+  const $ = id => api.$(id) || pipWin?.document.getElementById(id);
   const canUseFolders = () => folderPickerAvailable() && !/Android/i.test(navigator.userAgent);
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -65,7 +86,8 @@ export function initVideoScreen(api) {
     }
     p.style.display = L.on ? '' : 'none';
   }
-  function saveLayout() { store.set('videoLayout', layout); }
+  const layoutHost = () => (pipWin ? pipWin.document.getElementById('pipScreen') : screen);
+  function saveLayout() { store.set(pipWin ? 'videoPipLayout2' : 'videoLayout', layout); }
   for (const p of panels) {
     place(p);
     const name = p.dataset.panel, head = p.querySelector('.fhead'), grip = p.querySelector('.grip');
@@ -73,7 +95,7 @@ export function initVideoScreen(api) {
     const drag = (el, resize) => el.addEventListener('pointerdown', e => {
       if (e.target.closest('button, #vProfileControls')) return;
       e.preventDefault(); el.setPointerCapture(e.pointerId);
-      const W = screen.clientWidth, H = screen.clientHeight, L0 = { ...layout[name] }, x0 = e.clientX, y0 = e.clientY;
+      const W = layoutHost().clientWidth, H = layoutHost().clientHeight, L0 = { ...layout[name] }, x0 = e.clientX, y0 = e.clientY;
       const move = ev => {
         const dx = (ev.clientX - x0) / W, dy = (ev.clientY - y0) / H, L = { ...L0 };
         if (resize) { L.w = Math.max(0.12, Math.min(1 - L.x, L0.w + dx)); L.h = Math.max(0.1, Math.min(1 - L.y, L0.h + dy)); }
@@ -88,14 +110,14 @@ export function initVideoScreen(api) {
   function fillPanelMenu() {
     const box = $('vPanelList');
     box.innerHTML = '';
-    for (const [name, label] of [['numbers', 'Numbers'], ['elev', 'Elevation'], ['map', 'Map'], ['scatter', 'HR vs power'], ['trace', 'Power & HR over time']]) {
+    for (const [name, label] of [['tiles', 'Ride vs reference (12 tiles)'], ['program', 'Power setting & output vs time'], ['numbers', 'Numbers'], ['elev', 'Elevation'], ['map', 'Map'], ['scatter', 'HR vs power'], ['trace', 'Power & HR over time']]) {
       const b = document.createElement('button');
       b.textContent = (layout[name].on ? '✓ ' : '') + label;
       b.onclick = () => { layout[name] = { ...layout[name], on: !layout[name].on }; panels.forEach(place); saveLayout(); fillPanelMenu(); draw(); };
       box.appendChild(b);
     }
   }
-  $('vPanelsReset').onclick = () => { layout = JSON.parse(JSON.stringify(isPhone() ? PHONE_LAYOUT : DEFAULT_LAYOUT)); panels.forEach(place); saveLayout(); fillPanelMenu(); draw(); };
+  $('vPanelsReset').onclick = () => { layout = JSON.parse(JSON.stringify(pipWin ? PIP_LAYOUT : isPhone() ? PHONE_LAYOUT : DEFAULT_LAYOUT)); panels.forEach(place); saveLayout(); fillPanelMenu(); draw(); };
   $('btnPanels').onclick = () => { fillPanelMenu(); $('dlgPanels').showModal(); };
   $('vPanelsClose').onclick = () => $('dlgPanels').close();
   $('btnLook').onclick = () => view.resetView(clips[cur]?.forward || 0, clips[cur]?.lookUp ?? -0.08);
@@ -140,8 +162,25 @@ export function initVideoScreen(api) {
   // header auto-hide while riding: move the mouse or touch to bring it back
   let hideTimer = null;
   const wake = () => { document.body.classList.remove('chromeless'); clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (api.running && document.body.dataset.mode === 'video' && !syncing) document.body.classList.add('chromeless'); }, 4000); };
+    hideTimer = setTimeout(() => { if (api.running && document.body.dataset.mode === 'video' && !syncing && !live.state.active) document.body.classList.add('chromeless'); }, 4000); };
   ['pointermove', 'pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, wake));
+
+  // ---------------------------------------------------------------- live TV behind the panels
+  const live = initLiveTv($('vLive'), { onChange: st => {
+    document.body.classList.toggle('livetv', st.active);
+    if (st.active) { document.body.classList.remove('chromeless'); $('vMsg').textContent = ''; }
+    if (st.error) $('liveNote').textContent = st.error;
+  } });
+  $('livePresets').append(...PRESETS.map(p => Object.assign(document.createElement('button'), { textContent: p.name, onclick: () => { $('liveUrl').value = p.url; $('liveGo').click(); } })));
+  $('vLiveTv').onclick = () => { $('liveUrl').value = store.get('liveTvUrl', ''); $('liveNote').textContent = live.state.active ? 'Playing now.' : ''; $('dlgLive').showModal(); };
+  $('liveClose').onclick = () => $('dlgLive').close();
+  $('liveStop').onclick = () => { live.stop(); $('dlgLive').close(); };
+  $('liveGo').onclick = async () => {
+    $('liveNote').textContent = 'Starting…';
+    try { await live.play($('liveUrl').value); store.set('liveTvUrl', $('liveUrl').value.trim()); $('dlgLive').close(); }
+    catch (e) { $('liveNote').textContent = e.message; }
+  };
+  $('liveUrl').onkeydown = e => { if (e.key === 'Enter') $('liveGo').click(); };
 
   // ---------------------------------------------------------------- playback and overlays
   const playback = $('vPlayback'), profile = $('vElev'), moveMe = $('vMoveMe'), opacity = $('vOpacity');
@@ -279,6 +318,12 @@ export function initVideoScreen(api) {
     const values = D.averageWatts(power, averageSeconds);
     return { seconds: averageSeconds, power: values, peak: D.typicalPowerPeak(values) };
   }
+  let outFor = null, outAvg = [];
+  function outputAverage() {
+    const P = api.S.power;
+    if (outFor !== P || outAvg.length !== P.length || outAvg.seconds !== averageSeconds) { outAvg = D.averageWatts(P, averageSeconds); outAvg.seconds = averageSeconds; outFor = P; }
+    return outAvg;
+  }
   function referenceData(ref) {
     if (!ref?.total) return null;
     if (!refData.has(ref)) {
@@ -330,16 +375,41 @@ export function initVideoScreen(api) {
   const scaleHandles = [...screen.querySelectorAll('.vaxis')];
   const profileGraph = profile.parentElement;
   const scaleLimits = { elevation: [25, 60000], power: [100, 5000] };
-  let chartBox = null, chartScales = null, elevationZoom = null, powerZoom = null, zoomDrag = null;
-  function adjustScale(axis, range, fixLow, span) {
+  let chartBox = null, chartScales = null, elevationZoom = null, powerZoom = null, powerLo = 0, zoomDrag = null;
+  function adjustScale(axis, range, fixLow, span, lo = null) {
     const [min, max] = scaleLimits[axis];
     span = Math.max(min, Math.min(max, span));
-    if (axis === 'power') powerZoom = span;
-    else elevationZoom = { ref: api.ref, range: fixLow ? [range[0], range[0] + span] : [range[1] - span, range[1]] };
+    if (axis === 'power') { powerZoom = span; powerLo = Math.max(0, lo ?? range[0]); }
+    else elevationZoom = { ref: api.ref, range: lo != null ? [lo, lo + span] : fixLow ? [range[0], range[0] + span] : [range[1] - span, range[1]] };
     draw();
   }
+  // Mouse wheel on an axis (the margins left and right of the plot): zoom that axis around
+  // the pointer; with Shift (or sideways scrolling) move it up and down. In the plot the
+  // wheel still zooms the distance axis.
+  profileGraph.addEventListener('wheel', event => {
+    if (!chartBox || !chartScales || syncing || event.ctrlKey) return;
+    const rect = profile.getBoundingClientRect(), x = event.clientX - rect.left, y = event.clientY - rect.top;
+    const axis = x > chartBox.R ? 'power' : x < chartBox.L ? 'elevation' : null;
+    const range = axis && chartScales[axis];
+    if (!range) return;
+    const amount = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) ? (event.deltaX || event.deltaY) : event.deltaY;
+    if (!amount) return;
+    event.preventDefault(); event.stopPropagation();
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? profile.clientHeight : 1;
+    const height = chartBox.B - chartBox.T, span = range[1] - range[0];
+    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+      // scroll: wheel down moves the view down (towards lower values)
+      adjustScale(axis, range, true, span, range[0] - amount * unit * span / height);
+    } else {
+      const at = range[0] + Math.max(0, Math.min(1, (chartBox.B - y) / height)) * span;       // value under the pointer
+      const [min, max] = scaleLimits[axis];
+      const next = Math.max(min, Math.min(max, span * Math.exp(amount * unit / 300)));
+      adjustScale(axis, range, true, next, at - (at - range[0]) * next / span);
+    }
+    wake();
+  }, { passive: false, capture: true });
   function resetScale(axis) {
-    if (axis === 'power') powerZoom = null;
+    if (axis === 'power') { powerZoom = null; powerLo = 0; }
     else elevationZoom = null;
     draw();
   }
@@ -723,6 +793,46 @@ export function initVideoScreen(api) {
     drawSync();
   });
 
+  // ---------------------------------------------------------------- 12 tiles: this ride vs the reference ride
+  const TILES = [
+    ['out', 'Watt – output'], ['cad', 'Cadence'], ['hr', 'Heart rate – this ride'], ['el', 'Time – elapsed'], ['kj', 'kJ – work generated, this ride'], ['aet', 'Aerobic threshold (BPM) – this ride'],
+    ['set', 'Watt – trainer setting', 1], ['dfa', 'DFA alpha 1'], ['hrRef', 'Heart rate – ref ride', 1], ['rem', 'Time – remaining', 1], ['kjRef', 'kJ – work generated, ref ride', 1], ['ant', 'Anaerobic threshold (BPM) – this ride'],
+  ];
+  const tile = {};
+  for (const [key, label, isRef] of TILES) {
+    const box = document.createElement('div'); if (isRef) box.className = 'ref';
+    const l = document.createElement('div'); l.className = 'label'; l.textContent = label;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = '–';
+    box.append(l, v); $('vTiles').append(box); tile[key] = v;
+  }
+  const hms = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  let thrFor = -1, thr = { aet: null, ant: null };
+  // the threshold crossings of this ride, recomputed when the ride has grown
+  function zonesNow() {
+    const S = api.S;
+    if (S.alpha1.length !== thrFor) { thrFor = S.alpha1.length; thr = alphaCrossings(S.hr, S.alpha1, S.alpha1Ok); }
+    return thr;
+  }
+  function fillTiles({ t, you, hr }) {
+    const S = api.S, live = api.live, now = Date.now();
+    const fresh = now - live.tPower < 3000, p3 = api.avgLast(S.power, 3);
+    const out = api.running && p3 != null ? Math.round(p3) : fresh ? Math.round(live.power ?? 0) : null;
+    const last = api.links.trainer?.control?.last;
+    const set = last && last.kind === 'power' && last.ok && api.ctlMode !== 'off' ? Math.round(last.value) : null;
+    const sensorFresh = now - (live.tCad || 0) < 3000;
+    const cad = fresh && live.cadence != null ? Math.round(live.cadence) : sensorFresh ? live.cadSensor : null;
+    const alphaOk = live.alpha1 != null && now - (live.tAlpha || 0) < 8000;
+    const w = api.workVsGhost(you), kj = (api.last(S.work) ?? 0) / 1000;
+    zonesNow();
+    const rh = api.last(S.refHr), total = api.ref?.totalTime;
+    const show = (k, v) => { tile[k].textContent = v == null || v === '' ? '–' : v; };
+    show('out', out); show('set', set); show('cad', cad); show('hr', hr); show('hrRef', rh ? Math.round(rh) : null);
+    show('dfa', alphaOk ? live.alpha1.toFixed(2) : null);
+    show('el', hms(t)); show('rem', total ? hms(total - t) : null);
+    show('kj', kj ? kj.toFixed(1) : (api.running ? '0.0' : null)); show('kjRef', w ? w.ref.toFixed(1) : null);
+    show('aet', thr.aet); show('ant', thr.ant);
+  }
+
   // ---------------------------------------------------------------- per tick / frame
   // junction choices (1 Hz)
   function onTick() {
@@ -788,12 +898,47 @@ export function initVideoScreen(api) {
   // ---------------------------------------------------------------- drawing
   let lastState = null;
   function render(state) { lastState = state; draw(); }
+  // the course's set power on the distance axis of the reference (same seconds)
+  // The ride may start earlier or later than the program, so the first step is the anchor:
+  // find where the set power first jumps, find the same jump in the reference's power, and
+  // slide the green line by the difference (the start stays free).
+  function firstStep(values, from, mid) {
+    for (let i = from; i < values.length; i++) if (values[i] >= mid) return i;
+    return -1;
+  }
+  const stepShift = new WeakMap();
+  function setPowerShift(raw, data) {
+    if (stepShift.has(raw) && stepShift.get(raw).data === data) return stepShift.get(raw).shift;
+    let shift = 0;
+    const base = raw[0], jump = raw.findIndex(w => Number.isFinite(w) && Math.abs(w - base) >= 30);
+    if (jump > 0 && data?.raw?.length) {
+      const up = raw[jump] > base, mid = (base + raw[jump]) / 2;
+      const ride = [];                                           // 5 s average of the reference's power
+      for (let i = 0; i < data.raw.length; i++) {
+        let sum = 0, n = 0;
+        for (let k = Math.max(0, i - 4); k <= i; k++) if (Number.isFinite(data.raw[k])) { sum += data.raw[k]; n++; }
+        ride.push(n ? (up ? sum / n : -sum / n) : -Infinity);
+      }
+      const hit = firstStep(ride, 0, up ? mid : -mid);
+      if (hit >= 0) shift = hit - 2 - jump;                       // -2: the average lags half its window
+    }
+    stepShift.set(raw, { data, shift });
+    return shift;
+  }
+  function setPowerLine(data) {
+    const raw = api.course?.raw;
+    if (!raw || !data?.distance) return null;
+    const shift = setPowerShift(raw, data), n = data.distance.length;
+    const power = [];
+    for (let i = 0; i < n; i++) { const j = i - shift; power.push(raw[j < 0 ? 0 : j] ?? raw[raw.length - 1]); }
+    return n > 1 ? { distance: data.distance.slice(0, n), power } : null;
+  }
   function drawProfile() {
     const ref = api.ref, { you, ghost } = lastState, data = referenceData(ref);
-    const { elevation, power: [, watts] } = chartScales;
+    const { elevation, power: [wattsLow, wattsHigh] } = chartScales, watts = wattsHigh - wattsLow;
     const rider = (traces.get(ref) || []).map(point => point && [point[0], riderAverage.power[point[1]]]);
     chartBox = D.drawElevationPlain(profile, ref, {
-      you, ghost, team: api.teamAt(), rider, reference: data?.power.length ? data : null, elevation, watts,
+      you, ghost, team: api.teamAt(), rider, reference: data?.power.length ? data : null, setPower: setPowerLine(data), elevation, watts, wattsLow,
       distanceRange: visibleDistance(ref), fmtTime: api.fmtTime,
     });
     // where the ghost is on the original ride: its elapsed time and distance from the start
@@ -842,6 +987,7 @@ export function initVideoScreen(api) {
       if (api.ref && gapM != null) { g.textContent = `${api.sign(gapM)} m`; g.className = 'v ' + api.gapClass(gapM); set('vGapS', `${api.sign(gapS)} s`); }
       else { g.textContent = '–'; g.className = 'v'; set('vGapS', ''); }
     }
+    if (layout.tiles.on) fillTiles(lastState);
     const ref = api.ref, canSeek = !!ref?.total;
     if (distanceZoom?.ref !== ref) distanceZoom = null;
     for (const button of ['vBack15', 'vForward15', 'vPlay', 'vMoveMe']) $(button).disabled = !canSeek;
@@ -850,7 +996,7 @@ export function initVideoScreen(api) {
     profile.setAttribute('aria-valuenow', String(Math.round(ghost ?? 0)));
     profile.setAttribute('aria-valuetext', canSeek
       ? `${((ghost ?? 0) / 1000).toFixed(2)} km, ${api.fmtTime(ref.elapsedAt(ghost ?? 0))} elapsed` : 'No ride loaded');
-    if (layout.elev.on || layout.scatter.on || layout.trace.on) {
+    if (layout.elev.on || layout.scatter.on || layout.trace.on || layout.program.on) {
       const data = referenceData(ref);
       if (riderAverage.seconds !== averageSeconds || riderAverage.power.length !== riderPower.length) riderAverage = averageData(riderPower);
       const now = data && ghost != null ? sampleIndex(ref, ref.timeAt(ghost)) : -1;
@@ -858,10 +1004,17 @@ export function initVideoScreen(api) {
       const watts = powerZoom ?? Math.min(scaleLimits.power[1], autoWatts);
       if (elevationZoom?.ref !== ref) elevationZoom = null;
       const elevation = elevationZoom?.range ?? data?.elevation;
-      chartScales = { elevation, power: [0, watts] };
+      chartScales = { elevation, power: powerZoom ? [powerLo, powerLo + watts] : [0, watts] };
       if (layout.elev.on) drawProfile();
       if (layout.scatter.on) D.drawScatter($('vScatter'), riderAverage.power, riderHr, riderPower.length - 1,
-        { avg: averageSeconds, comparison: { ghost: data ? { power: data.power, hr: data.hr, now } : null, maxWatts: watts } });
+        { avg: averageSeconds, zones: zonesNow(), comparison: { ghost: data ? { power: data.power, hr: data.hr, now } : null, maxWatts: watts } });
+      if (layout.program.on) {
+        // always both: the program (the course, else the reference ride) and what you put out (from the ride itself)
+        const planned = api.course?.raw || data?.raw || [];
+        const out = outputAverage();
+        const peak = Math.max(150, ...planned.filter(Number.isFinite), D.typicalPowerPeak(out));
+        D.drawProgram($('vProgram'), { planned, output: out, now: api.S.power.length, maxWatts: powerZoom ?? Math.ceil(peak * 1.04 / 40) * 40 });
+      }
       if (layout.trace.on) D.drawTrace($('vTrace'), videoTrace(data, now), { window: TRACE_SECONDS, maxWatts: watts });
     }
     const c = clips[cur];
@@ -878,18 +1031,63 @@ export function initVideoScreen(api) {
   setInterval(() => { if (document.body.dataset.mode === 'video' && !view.video.paused) draw(); }, 400);
 
   function enter() {
-    if (!clips.length) {
+    if (!clips.length && !live.state.active) {
       $('vMsg').textContent = 'Tap Open ride video and choose your RideVideo MP4';
     }
     wake();
   }
-  function leave() { view.video.pause(); document.body.classList.remove('chromeless'); }
+  function leave() { dock(); live.stop(); view.video.pause(); document.body.classList.remove('chromeless'); }
   function onNewRide() {
     riderPower.length = riderHr.length = riderGhost.length = 0;
     riderAverage = { seconds: 0, power: [], peak: 0 };
     traces.clear(); trace = null;
     choices = []; dismissed.clear(); showJunction();
   }
+
+  // ---------------------------------------------------------------- Float window
+  const floatBtn = $('vFloat');
+  floatBtn.hidden = !('documentPictureInPicture' in window);
+  function dock() {
+    if (!pipWin) return;
+    const w = pipWin; pipWin = null;
+    store.set('videoPipLayout2', layout);
+    layout = mainLayout; mainLayout = null;
+    screen.append(...panels);
+    panels.forEach(place);
+    floatBtn.textContent = '⧉ Float'; floatBtn.title = 'Pop the panels out into a small window that stays on top of other apps';
+    try { w.close(); } catch (e) { /* already closed */ }
+    draw();
+  }
+  async function float() {
+    if (pipWin) { dock(); return; }
+    const size = store.get('videoPipSize', { width: 491, height: 340 });
+    let w;
+    try { w = await window.documentPictureInPicture.requestWindow({ width: size.width, height: size.height }); }
+    catch (e) { api.banner(`Could not open the Float window: ${e.message}`); return; }
+    // the same styles as this page
+    for (const sheet of document.styleSheets) {
+      const st = w.document.createElement('style');
+      try { st.textContent = [...sheet.cssRules].map(r => r.cssText).join('\n'); } catch (e) { continue; }
+      w.document.head.append(st);
+    }
+    w.document.title = 'Ride Display';
+    const host = w.document.createElement('div');
+    host.id = 'pipScreen';
+    host.style.cssText = 'position:fixed;inset:0;overflow:hidden;background:#0b0f14;--v-panel-opacity:.92';
+    w.document.body.style.cssText = 'margin:0;background:#0b0f14;overflow:hidden';
+    w.document.body.append(host);
+    pipWin = w;
+    mainLayout = layout;
+    layout = { ...PIP_LAYOUT, ...store.get('videoPipLayout2', {}) };
+    host.append(...panels);
+    panels.forEach(place);
+    floatBtn.textContent = '⧉ Dock'; floatBtn.title = 'Put the panels back on this screen';
+    const ro = new w.ResizeObserver(() => { store.set('videoPipSize', { width: w.innerWidth, height: w.innerHeight }); draw(); });
+    ro.observe(host);
+    w.addEventListener('pagehide', () => { if (pipWin === w) dock(); });
+    draw();
+  }
+  floatBtn.onclick = float;
 
   // tests
   window.__video = { get clips() { return clips; }, get cur() { return cur; }, get choices() { return choices; }, view, follower, startClip, takeTurn, refreshClips, openSync, net: () => net };
