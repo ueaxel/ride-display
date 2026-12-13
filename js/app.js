@@ -33,7 +33,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '90 · 261213_0957 (wheel speed sensor)';
+export const APP_VERSION = '91 · 261213_1150 (offline cache serves one consistent version)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
