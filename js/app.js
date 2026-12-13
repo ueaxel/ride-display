@@ -35,7 +35,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '92 · 261213_1215 (simple handlebar screen: top bar always visible, map stays in its box)';
+export const APP_VERSION = '93 · 261213_1345 (downhill is not power: grade flips when you ride against the reference)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -234,7 +234,7 @@ function tick() {
   pos = dist; lastTickAt = now; live.moving = moving; live.speedNow = speed;
   if (!indoorMode()) {
     const onRoute = ref && matcher && !matcher.offRoute && ref.hasAlt;
-    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, onRoute ? ref.gradeFraction(Math.min(dist, ref.total)) : null);
+    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, onRoute ? ref.gradeFraction(Math.min(dist, ref.total)) * (matcher.travelSense() < 0 ? -1 : 1) : null);
     if (ref && settings.liveStops) stopWatch(moving, speed, dist);
   }
   wasMoving = moving;

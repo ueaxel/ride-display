@@ -15,6 +15,7 @@ export class RouteMatcher {
     this.dist = 0;
     this.offRoute = false;
     this.last = null;
+    this.hist = [];            // recent positions (m), to tell which way you travel along the route
   }
   toXY(lat, lon) {
     const P = this.ref.prof;
@@ -58,6 +59,7 @@ export class RouteMatcher {
     }
     const moved = this.last ? Math.hypot(x - this.last[0], y - this.last[1]) : 0;
     this.last = [x, y];
+    this.hist.push([x, y]); if (this.hist.length > 60) this.hist.shift();
     if (m.off <= ON_ROUTE_M + Math.min(30, fix.acc || 0)) {
       this.offRoute = false;
       this.idx = m.i;
@@ -76,6 +78,22 @@ export class RouteMatcher {
       }
     }
     return this.dist;
+  }
+  // +1: you travel the way the reference was ridden, -1: the opposite way (a stretch ridden back and forth,
+  // or a loop in the other direction), 0: not clear yet. The reference's grade is for its own direction,
+  // so against it a climb is a descent.
+  travelSense() {
+    const H = this.hist, P = this.ref.prof;
+    if (this.idx === null || H.length < 2) return 0;
+    const [x1, y1] = H[H.length - 1];
+    let k = H.length - 2;
+    while (k > 0 && Math.hypot(x1 - H[k][0], y1 - H[k][1]) < 20) k--;
+    const dx = x1 - H[k][0], dy = y1 - H[k][1], L = Math.hypot(dx, dy);
+    if (L < 15) return 0;
+    const i = Math.min(this.idx, this.ref.n - 2), tx = P.x[i + 1] - P.x[i], ty = P.y[i + 1] - P.y[i], T = Math.hypot(tx, ty);
+    if (T < 0.01) return 0;
+    const c = (dx * tx + dy * ty) / (L * T);
+    return c > 0.3 ? 1 : c < -0.3 ? -1 : 0;
   }
 }
 
