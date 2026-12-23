@@ -62,6 +62,7 @@ export class RouteMatcher {
     this.hist.push([x, y]); if (this.hist.length > 60) this.hist.shift();
     if (m.off <= ON_ROUTE_M + Math.min(30, fix.acc || 0)) {
       this.offRoute = false;
+      this.matched = m.dist;            // where this fix is, without the holding back below
       this.idx = m.i;
       // small backwards jitter is ignored; real reversals over 30 m are kept
       if (m.dist > this.dist || this.dist - m.dist > 30) this.dist = m.dist;
@@ -94,6 +95,26 @@ export class RouteMatcher {
     if (T < 0.01) return 0;
     const c = (dx * tx + dy * ty) / (L * T);
     return c > 0.3 ? 1 : c < -0.3 ? -1 : 0;
+  }
+}
+
+// The slope under you, from the reference ride's altitude. The wheel moves you along the route and GPS
+// only says roughly where you are: it pulls the position back 10 % a second (at once if it is far off).
+export class RouteSlope {
+  constructor() { this.pos = null; this.sense = 1; }
+  // turned: metres the wheel counted this second, or null without a wheel sensor.
+  // Returns the grade in the direction you ride, or null when off the route (then use altitude).
+  update(ref, matcher, turned) {
+    if (!ref || !matcher || !ref.hasAlt || matcher.offRoute || matcher.matched == null) { this.pos = null; return null; }
+    this.sense = matcher.travelSense() || this.sense;
+    const gps = matcher.matched;
+    if (this.pos == null || turned == null || Math.abs(gps - this.pos) > 40) this.pos = gps;
+    else {
+      this.pos += this.sense * turned;
+      this.pos += 0.1 * (gps - this.pos);
+    }
+    this.pos = Math.max(0, Math.min(ref.total, this.pos));
+    return ref.gradeFraction(this.pos) * this.sense;
   }
 }
 
