@@ -1,5 +1,6 @@
-// node tests/check_roadmodel.mjs — lock onto a route line, hold the direction, slope over the metres covered.
-import { RoadModel, RouteLock } from '../js/roadmodel.js';
+// node tests/check_roadmodel.mjs — find the road and direction, slope over the metres covered.
+import { RoadModel } from '../js/roadmodel.js';
+import { PathFilter } from '../js/pathfilter.js';
 
 let fails = 0;
 const check = (name, ok) => { if (!ok) fails++; console.log(ok ? 'ok  ' : 'FAIL', name); };
@@ -17,17 +18,17 @@ function ride(lock, ys, x = () => 0) {
 }
 const range = (a, b, s) => Array.from({ length: Math.floor((b - a) / s) + 1 }, (_, i) => a + i * s);
 const at = (out, y) => out.find(o => o.y === y).g;
-const north = ride(new RouteLock(), range(0, 600, 5), jitter);
+const north = ride(new PathFilter(), range(0, 600, 5), jitter);
 check('northwards: up, then down', at(north, 260) > 0.07 && at(north, 360) < -0.07 && Math.abs(at(north, 100)) < 0.01);
-const south = ride(new RouteLock(), range(0, 600, 5).reverse(), jitter);
+const south = ride(new PathFilter(), range(0, 600, 5).reverse(), jitter);
 check('southwards over the same road: up, then down', at(south, 340) > 0.07 && at(south, 240) < -0.07);
 check('the sign never flips on the climb despite GPS noise', north.filter(o => o.y > 215 && o.y < 290).every(o => o.g > 0));
 check('the first metres are unknown', north[1].g === null);
-const lock = new RouteLock();
+const lock = new PathFilter();
 ride(lock, range(0, 260, 5));
 const back = ride(lock, range(150, 255, 5).reverse());
-check('turning round is noticed: now downhill', back.filter(o => o.y < 215 && o.y > 205).every(o => o.g < 0) && lock.state.dir === -1);
-const away = ride(new RouteLock(), range(0, 300, 5), () => 120);
+check('turning round is noticed: now downhill', back.filter(o => o.y < 215 && o.y > 205).every(o => o.g < 0) && lock.sure > 0.75);
+const away = ride(new PathFilter(), range(0, 300, 5), () => 120);
 check('off every line: unknown', away.every(o => o.g === null));
 let msg = ''; try { new RoadModel({ kind: 'road-model', cells: [] }); } catch (e) { msg = e.message; }
 check('an old model file is refused by name', /older version/.test(msg));

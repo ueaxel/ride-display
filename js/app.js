@@ -19,7 +19,8 @@ import { saveRide, listRides, deleteRide } from './myrides.js';
 import { ironStops, findTurnBacks, cutTurnBack, workProfile } from './refedit.js';
 import { OutdoorPower } from './power.js';
 import { AutoConnect } from './autoconnect.js';
-import { RoadModel, RouteLock, saveRoadModel, storedRoadModel, removeRoadModel } from './roadmodel.js';
+import { PathFilter } from './pathfilter.js';
+import { RoadModel, saveRoadModel, storedRoadModel, removeRoadModel } from './roadmodel.js';
 import { layOnRoute, memberAt, TEAM_COLORS } from './team.js';
 import { RawLog } from './rawlog.js';
 import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
@@ -38,7 +39,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '99 · 261223_1501 (sensors connect by themselves when they power up)';
+export const APP_VERSION = '100 · 261223_1537 (path filter: road and direction weighed by probability)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -54,7 +55,7 @@ const settings = { ironStops: true, liveStops: true, mediaKeys: true, ...store.g
 let replay = null;                               // ▶ Play: the original ride plays back by itself { t: its moving time }
 let braking = false;                             // Brake button (indoor): slows the virtual bike, no motor push
 let routeSlope = new RouteSlope(), wheelTurned = null;
-let road = null, routeLock = new RouteLock();
+let road = null, pathFilter = new PathFilter();
 let outPower = null, refWork = null, refNote = '', stopEp = null, wasMoving = false, refTrail = [];
 let refs = store.get('refs', []);                // [{name, prof}]
 let ref = null;
@@ -97,7 +98,7 @@ function newRide() {
   outPower = new OutdoorPower(rider); odometer.reset();
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
-  routeSlope = new RouteSlope(); routeLock = new RouteLock();
+  routeSlope = new RouteSlope(); pathFilter = new PathFilter();
   offset = 0; finished = null; steps = new StepFinder(); lastFix = null;
   pos = 0; odo = 0;
   video?.onNewRide();
@@ -203,7 +204,7 @@ setInterval(antDot, 1000);
 // ------------------------------------------------------------------ road model (your own roads' heights)
 
 function useRoadModel(data) {
-  road = data ? new RoadModel(data) : null; routeLock = new RouteLock();
+  road = data ? new RoadModel(data) : null; pathFilter = new PathFilter();
   $('mRoad').textContent = road ? `Remove road model (${road.rides} rides)` : 'Load road model';
 }
 $('mRoad').onclick = () => {
@@ -298,7 +299,7 @@ function tick() {
   pos = dist; lastTickAt = now; live.moving = moving; live.speedNow = speed;
   if (!indoorMode()) {
     // slope: your road model if one is loaded, else the reference ride, else GPS altitude
-    const roadG = road ? routeLock.update(road, fix, stepM) : null;
+    const roadG = road ? pathFilter.update(road, fix, stepM) : null;
     const coasting = now - live.tCad < 3000 && !live.cadSensor;
     const grade = road ? roadG ?? 0 : routeSlope.update(ref, matcher, wheelTurned);
     outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, grade, !road || roadG != null || !moving, coasting);
