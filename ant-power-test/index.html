@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANT+ power test</title>
+<style>
+  body { font: 18px system-ui; max-width: 34em; margin: 2em auto; padding: 0 1em; }
+  button { font: inherit; padding: .6em 1em; margin: .2em .2em .2em 0; }
+  input { font: inherit; width: 6em; }
+  #status { font-weight: 600; }
+</style>
+<h1>ANT+ power test</h1>
+<p>Sends a fixed power as an ANT+ power meter, ID <b>4711</b>. On the watch: Sensors &amp; Accessories → Add New → Power.</p>
+<p><button id="usb">Connect ANT stick</button> <button id="serial">Connect older (serial) stick</button></p>
+<p><label>Power <input id="watts" type="number" value="200" min="0" max="2500" step="10"> W</label></p>
+<p id="status">Not connected.</p>
+<script type="module">
+import { UsbStick, SerialStick, Deframer, describeEvent } from '../ant-live/js/ant.js';
+import { masterSetup, PowerPages, broadcast, isTxEvent } from './power-tx.js';
+
+const $ = id => document.getElementById(id);
+const say = t => $('status').textContent = t;
+let stick = null;
+
+async function start(request) {
+  try {
+    await stick?.close();
+    stick = await request();
+    const de = new Deframer(), pages = new PowerPages();
+    let sent = 0;
+    const send = () => stick.write(broadcast(pages.next($('watts').value))).catch(e => say('Send failed: ' + e.message));
+    stick.onLost = () => say('The stick stopped answering. Unplug it, plug it in again and connect.');
+    await stick.open(bytes => {
+      for (const m of de.push(bytes)) {
+        if (isTxEvent(m)) { send(); say(`Sending ${$('watts').value} W (${++sent} messages)`); continue; }
+        const ev = describeEvent(m);
+        if (ev && ev !== 'stick restarted') say(ev);
+      }
+    });
+    const [reset, ...rest] = masterSetup();
+    await stick.write(reset);
+    await new Promise(r => setTimeout(r, 600));
+    for (const c of rest) { await stick.write(c); await new Promise(r => setTimeout(r, 60)); }
+    await send();
+  } catch (e) {
+    if (e.name !== 'NotFoundError') say('Could not start: ' + e.message + ' (close ANT Live, Garmin Express, Zwift and the like)');
+  }
+}
+$('usb').onclick = () => start(() => UsbStick.request());
+$('serial').onclick = () => start(() => SerialStick.request());
+</script>
