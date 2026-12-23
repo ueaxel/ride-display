@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { readFit } from '../js/reference.js';
+import { RoadModel } from './heights.mjs';
 
 const CELL = 8, M_LAT = 111320;
 const args = process.argv.slice(2), out = args.shift(), areas = [], inputs = [];
@@ -27,7 +28,7 @@ const walk = p => { if (fs.statSync(p).isDirectory()) fs.readdirSync(p).forEach(
 inputs.forEach(walk);
 
 // points in the areas, in 1 km pieces of a ride (the watch's altimeter drifts, so each piece gets its own offset)
-const pieces = [], seen = new Set();
+const pieces = [], tracks = [], seen = new Set();
 let used = 0, skipped = 0;
 for (const f of files) {
   let buf = fs.readFileSync(f);
@@ -47,9 +48,11 @@ for (const f of files) {
   const key = Math.round(pts[0].t / 90) + ':' + Math.round(pts[pts.length - 1].d / 500);
   if (seen.has(key)) continue;                               // the same ride from two places
   seen.add(key);
-  let piece = null, start = 0, any = false;
+  let piece = null, start = 0, any = false, track = null, last = null;
   for (const p of pts) {
-    if (!inside(p.x, p.y)) { piece = null; continue; }
+    if (!inside(p.x, p.y)) { piece = null; track = null; continue; }
+    if (!track || Math.hypot(p.x - last.x, p.y - last.y) > 40) tracks.push(track = []);     // a dropout breaks the line
+    track.push([p.x, p.y]); last = p;
     if (!piece || p.d - start > 1000) { piece = []; start = p.d; pieces.push(piece); }
     piece.push({ key: Math.floor(p.x / CELL) + ',' + Math.floor(p.y / CELL), z: p.z });
     any = true;
@@ -66,7 +69,41 @@ for (let it = 0; it < 12; it++) {
   height = new Map([...obs].map(([k, a]) => [k, median(a)]));
   if (it < 11) pieces.forEach((pc, i) => { offset[i] = median(pc.map(p => p.z - height.get(p.key))); });
 }
+
+// route lines: ride tracks, longest first, keeping only what adds road not yet covered (plus 100 m of run-up)
+const STEP = 5, COVER = 12, RUNUP = 20;                        // RUNUP in steps
 const cells = [];
 for (const [k, z] of height) { const [i, j] = k.split(',').map(Number); cells.push(i, j, Math.round(z * 10)); }
-fs.writeFileSync(out, JSON.stringify({ kind: 'road-model', name: path.basename(out, '.json'), cell: CELL, lat0, lon0, rides: used, cells }));
-console.log(`${files.length} files, ${used} rides in the areas, ${height.size} cells, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB${skipped ? `, ${skipped} unreadable` : ''}`);
+const grid = new RoadModel({ kind: 'road-model', version: 2, cell: CELL, lat0, lon0, lines: [], cells });
+const resample = t => {
+  const out = [t[0]]; let prev = t[0], need = STEP;
+  for (const q of t.slice(1)) {
+    let L = Math.hypot(q[0] - prev[0], q[1] - prev[1]);
+    while (L >= need) { const f = need / L; prev = [prev[0] + f * (q[0] - prev[0]), prev[1] + f * (q[1] - prev[1])]; out.push(prev); L -= need; need = STEP; }
+    need -= L; prev = q;
+  }
+  return out;
+};
+const covered = new Set();
+const isCovered = ([x, y]) => { const i = Math.floor(x / COVER), j = Math.floor(y / COVER); for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if (covered.has((i + a) + ',' + (j + c))) return true; return false; };
+const smooth = zs => zs.map((_, i) => { let s = 0, w = 0; for (let k = -4; k <= 4; k++) { const z = zs[i + k]; if (z == null) continue; const g = Math.exp(-((k / 1.6) ** 2) / 2); s += g * z; w += g; } return s / w; });
+const lines = [];
+let metres = 0;
+for (const t of tracks.map(resample).sort((a, b) => b.length - a.length)) {
+  const fresh = t.map(p => !isCovered(p));
+  if (fresh.filter(Boolean).length * STEP < 100) continue;
+  const keep = new Array(t.length).fill(false);
+  fresh.forEach((f, i) => { if (f) for (let k = Math.max(0, i - RUNUP); k <= Math.min(t.length - 1, i + RUNUP); k++) keep[k] = true; });
+  for (let i = 0; i < t.length;) {
+    if (!keep[i]) { i++; continue; }
+    let j = i; while (j < t.length && keep[j]) j++;
+    const run = t.slice(i, j); i = j;
+    if (run.length < 10) continue;
+    const z = smooth(run.map(([x, y]) => grid.height(x, y)));
+    lines.push(run.flatMap(([x, y], k) => [Math.round(x * 10), Math.round(y * 10), Math.round(z[k] * 10)]));
+    for (const [x, y] of run) covered.add(Math.floor(x / COVER) + ',' + Math.floor(y / COVER));
+    metres += run.length * STEP;
+  }
+}
+fs.writeFileSync(out, JSON.stringify({ kind: 'road-model', version: 2, name: path.basename(out, '.json'), step: STEP, lat0, lon0, rides: used, lines }));
+console.log(`${files.length} files, ${used} rides in the areas, ${lines.length} route lines, ${(metres / 1000).toFixed(0)} km, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB${skipped ? `, ${skipped} unreadable` : ''}`);
