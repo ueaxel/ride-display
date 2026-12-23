@@ -25,6 +25,7 @@
   .chip[data-state=connected]::before { background:var(--green); }
   .chip[data-state=connecting]::before, .chip[data-state=reconnecting]::before { background:var(--yellow); }
   .chip[data-state=lost]::before { background:var(--red); }
+  .chip[data-state=waiting]::before { background:var(--yellow); opacity:.45; }
   header { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header .title { font-weight:700; margin-right:6px; }
   header .spacer { flex:1; }
@@ -756,6 +757,7 @@
     <button id="mTeam">Team rides</button>
     <button id="mAntTx">Send power to watch (ANT stick)</button>
     <button id="mRoad">Load road model</button>
+    <button id="mAutoBt">Sensor auto-connect</button>
     <input type="file" id="roadFile" accept=".json,application/json" hidden>
     <button id="mSettings">Settings</button>
   </div>

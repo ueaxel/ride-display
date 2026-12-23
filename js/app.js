@@ -3,7 +3,7 @@
 //   #ghost   - phone on the handlebar, chasing the reference ride (GPS + HR strap)
 //   #video   - Mac (or tablet): full-screen ride video that follows you, panels on top
 import { Reference, IndoorRide, RIDER, profileFromFit, profileFromGpx } from './reference.js';
-import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectWheel, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
+import { presetDevice, bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectWheel, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
 import { StepFinder } from './hrmodel.js';
 import { RouteMatcher, RouteSlope, MovingClock, GpsOdometer } from './ghost.js';
 import * as D from './draw.js';
@@ -18,6 +18,7 @@ import { AreaMap, downloadArea, countTiles, tilesInBox, storedTiles } from './ar
 import { saveRide, listRides, deleteRide } from './myrides.js';
 import { ironStops, findTurnBacks, cutTurnBack, workProfile } from './refedit.js';
 import { OutdoorPower } from './power.js';
+import { AutoConnect } from './autoconnect.js';
 import { RoadModel, RouteLock, saveRoadModel, storedRoadModel, removeRoadModel } from './roadmodel.js';
 import { layOnRoute, memberAt, TEAM_COLORS } from './team.js';
 import { RawLog } from './rawlog.js';
@@ -37,7 +38,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '98 · 261223_1451 (route lines: road and direction held, moved by the wheel)';
+export const APP_VERSION = '99 · 261223_1501 (sensors connect by themselves when they power up)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -860,21 +861,24 @@ function resync() {
 }
 
 const connecting = new Set();                     // a second tap must not start a second connection
-async function bt(key, connect, btn, onData, showAll = false) {
+async function bt(key, connect, btn, onData, showAll = false, quiet = false) {
   if (!bluetoothAvailable()) { banner('Bluetooth needs Chrome and an https:// address (Android, Mac or Windows; not iPhone).'); return; }
-  if (links[key]) { links[key].close(); links[key] = null; btn.dataset.state = 'off'; btn.textContent = btn.dataset.label; return; }
+  // tapping a connected sensor disconnects it, and it stays off
+  if (links[key]) { links[key].close(); links[key] = null; btn.dataset.state = 'off'; btn.textContent = btn.dataset.label; autoBt.forget(key); return; }
   if (connecting.has(key)) return;
+  if (!quiet) autoBt.cancel(key);
   connecting.add(key);
   try {
-    banner('');
+    if (!quiet) banner('');
     links[key] = await connect(onData, s => { btn.dataset.state = s; }, showAll);
     autoRaw();
+    autoBt.remember(key, links[key].device);
     btn.title = links[key].name + (links[key].protocol ? ` (${links[key].protocol})` : '');
     btn.textContent = links[key].name;
   } catch (e) {
     btn.dataset.state = 'off';
     links[key] = null;
-    if (e.name !== 'NotFoundError') banner(`${btn.textContent}: ${e.message} — make sure no other device (watch, phone, trainer app) is using it over Bluetooth, then tap again.`);
+    if (!quiet && e.name !== 'NotFoundError') banner(`${btn.textContent}: ${e.message} — make sure no other device (watch, phone, trainer app) is using it over Bluetooth, then tap again.`);
   } finally { connecting.delete(key); }
 }
 
@@ -1561,6 +1565,36 @@ $('mAllWheel').onclick = () => { $('dlgMenu').close(); if (links.wheel) { links.
 $('mAllCad').onclick = () => { $('dlgMenu').close(); if (links.cad) { links.cad.close(); links.cad = null; } bt('cad', connectCadence, $('btnCad'), onCadData, true); };
 $('btnOx').onclick = () => bt('ox', connectOximeter, $('btnOx'), onOxData);
 $('mAllOx').onclick = () => { $('dlgMenu').close(); if (links.ox) { links.ox.close(); links.ox = null; } bt('ox', connectOximeter, $('btnOx'), onOxData, true); };
+// ------------------------------------------------------------ connect again by themselves
+
+const AUTO = () => ({
+  hr: [connectHr, $('btnHr'), onHrData], hr2: [connectHr2, $('btnHr2'), onHr2Data], trainer: [connectTrainer, $('btnTrainer'), onTrainerData],
+  cad: [connectCadence, $('btnCad'), onCadData], wheel: [connectWheel, $('btnWheel'), onWheelData], ox: [connectOximeter, $('btnOx'), onOxData],
+});
+const autoBt = new AutoConnect({
+  bluetooth: navigator.bluetooth, store,
+  onWaiting: (key, on) => { const btn = AUTO()[key]?.[1]; if (btn && !links[key]) btn.dataset.state = on ? 'waiting' : 'off'; },
+  connect: async (key, device) => {
+    const [connect, btn, onData] = AUTO()[key];
+    if (links[key]) return true;
+    if (connecting.has(key) || (key === 'hr2' && !links.hr)) return false;      // the second strap comes after the first
+    presetDevice(device);
+    await bt(key, connect, btn, onData, false, true);
+    presetDevice(null);
+    if (!links[key]) btn.dataset.state = 'waiting';
+    else if (key === 'hr2') { btn.style.display = ''; render(); }
+    return !!links[key];
+  },
+});
+$('mAutoBt').onclick = () => {
+  $('dlgMenu').close();
+  if (!autoBt.available) { banner('To connect sensors by themselves, open chrome://flags in Chrome, set "Experimental Web Platform features" and "Use the new permissions backend for Web Bluetooth" to Enabled, restart Chrome, then connect each sensor once.'); return; }
+  const names = Object.values(autoBt.remembered).map(r => r.name || 'unnamed');
+  banner(names.length ? `Connected again by themselves when they power up: ${names.join(', ')}. Tap a connected sensor to stop that.` : 'Connect each sensor once; from then on it connects by itself.');
+};
+$('mAutoBt').textContent = autoBt.available ? 'Sensor auto-connect: on' : 'Sensor auto-connect: needs a Chrome setting';
+if (bluetoothAvailable()) autoBt.start().catch(() => {});
+
 $('tOxView').onclick = $('gOx').onclick = showOx;
 $('mOx').onclick = () => { $('dlgMenu').close(); showOx(); };
 $('oxClose').onclick = () => $('dlgOx').close();
