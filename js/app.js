@@ -18,6 +18,7 @@ import { AreaMap, downloadArea, countTiles, tilesInBox, storedTiles } from './ar
 import { saveRide, listRides, deleteRide } from './myrides.js';
 import { ironStops, findTurnBacks, cutTurnBack, workProfile } from './refedit.js';
 import { OutdoorPower } from './power.js';
+import { RoadModel, RoadSlope, saveRoadModel, storedRoadModel, removeRoadModel } from './roadmodel.js';
 import { layOnRoute, memberAt, TEAM_COLORS } from './team.js';
 import { RawLog } from './rawlog.js';
 import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
@@ -36,7 +37,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '96 · 261223_1344 (slope from the reference ride, placed by the wheel sensor)';
+export const APP_VERSION = '97 · 261223_1423 (slope from your own road model)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -52,6 +53,7 @@ const settings = { ironStops: true, liveStops: true, mediaKeys: true, ...store.g
 let replay = null;                               // ▶ Play: the original ride plays back by itself { t: its moving time }
 let braking = false;                             // Brake button (indoor): slows the virtual bike, no motor push
 let routeSlope = new RouteSlope(), wheelTurned = null;
+let road = null, roadSlope = new RoadSlope();
 let outPower = null, refWork = null, refNote = '', stopEp = null, wasMoving = false, refTrail = [];
 let refs = store.get('refs', []);                // [{name, prof}]
 let ref = null;
@@ -94,7 +96,7 @@ function newRide() {
   outPower = new OutdoorPower(rider); odometer.reset();
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
-  routeSlope = new RouteSlope();
+  routeSlope = new RouteSlope(); roadSlope = new RoadSlope();
   offset = 0; finished = null; steps = new StepFinder(); lastFix = null;
   pos = 0; odo = 0;
   video?.onNewRide();
@@ -197,6 +199,30 @@ navigator.usb?.addEventListener('connect', resumeAntTx);
 addEventListener('pagehide', () => { antTx.stop(); });
 setInterval(antDot, 1000);
 
+// ------------------------------------------------------------------ road model (your own roads' heights)
+
+function useRoadModel(data) {
+  road = data ? new RoadModel(data) : null; roadSlope = new RoadSlope();
+  $('mRoad').textContent = road ? 'Remove road model' : 'Load road model';
+}
+$('mRoad').onclick = () => {
+  $('dlgMenu').close();
+  if (!road) { $('roadFile').click(); return; }
+  if (!confirm('Remove the road model from this device?')) return;
+  removeRoadModel(); useRoadModel(null); banner('Road model removed.');
+};
+$('roadFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    useRoadModel(data);
+    await saveRoadModel(data);
+    banner(`Road model loaded: ${data.rides} rides, ${road.size} road points. It stays on this device.`);
+  } catch (err) { banner('Could not load the road model: ' + err.message); }
+};
+storedRoadModel().then(d => d && useRoadModel(d)).catch(() => {});
+
 // ------------------------------------------------------------------ the 1-s loop
 
 function tick() {
@@ -269,7 +295,10 @@ function tick() {
   }
   pos = dist; lastTickAt = now; live.moving = moving; live.speedNow = speed;
   if (!indoorMode()) {
-    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, routeSlope.update(ref, matcher, wheelTurned));
+    // slope: your road model if one is loaded, else the reference ride, else GPS altitude
+    const roadG = road ? roadSlope.update(road, fix, now) : null;
+    const grade = road ? roadG ?? 0 : routeSlope.update(ref, matcher, wheelTurned);
+    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, grade, !road || roadG != null || !moving);
     if (ref && settings.liveStops) stopWatch(moving, speed, dist);
   }
   // to the watch: the handlebar screen's estimate only (indoors the trainer reports power itself)
@@ -287,8 +316,9 @@ function tick() {
   }
   S.power.push(indoorMode() ? power : null);
   const pNow = indoorMode() ? power : outPower.p3 ?? 0;
-  S.gradeUsed.push(indoorMode() ? null : Math.round(outPower.grade * 10000) / 10000); S.gradeSrc.push(indoorMode() ? null : outPower.gradeFromRoute ? 1 : 0);
-  S.pEst.push(Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
+  const noSlope = !indoorMode() && outPower.grade == null;
+  S.gradeUsed.push(indoorMode() || noSlope ? null : Math.round(outPower.grade * 10000) / 10000); S.gradeSrc.push(indoorMode() || noSlope ? null : road ? 2 : outPower.gradeFromRoute ? 1 : 0);
+  S.pEst.push(noSlope ? null : Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
   S.cad.push(indoorMode() || links.cad ? cadence : null); S.hr.push(hr); S.speed.push(speed); S.dist.push(odo); S.wall.push(now);
   if (!S.ridden || S.ridden.length !== S.dist.length - 1) S.ridden = S.dist.slice(0, -1);
   S.ridden.push(ridden);
@@ -889,7 +919,7 @@ function csvText(S, stepList = []) {
   for (let i = 0; i < n; i++) {
     rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.ridden?.[i] ?? S.dist[i], 1),
       f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1), f(S.hrB?.[i]), f(S.alpha1B?.[i], 3),
-      f(S.power[i] == null ? S.pEst?.[i] : null), f(S.alt?.[i], 1), S.gradeUsed?.[i] == null ? '' : f(S.gradeUsed[i] * 100, 2), S.gradeSrc?.[i] == null ? '' : S.gradeSrc[i] ? 'route' : 'altitude'].join(','));
+      f(S.power[i] == null ? S.pEst?.[i] : null), f(S.alt?.[i], 1), S.gradeUsed?.[i] == null ? '' : f(S.gradeUsed[i] * 100, 2), S.gradeSrc?.[i] == null ? '' : ['altitude', 'route', 'map'][S.gradeSrc[i]]].join(','));
   }
   if (stepList.length) {
     rows.push('', 'step_at_s,direction,from_w,to_w,delay_s,tau_s,amplitude_bpm,r2,hrr60_bpm');

@@ -18,7 +18,7 @@ export class OutdoorPower {
   // Each second: energy into air, rolling, climbing, plus the change in
   // kinetic energy. Averaged over 3 s before negative values (braking,
   // freewheeling) are cut to 0, so GPS speed noise cancels out.
-  update(speed, odo, alt, grade = null) {
+  update(speed, odo, alt, grade = null, known = true) {
     const v0 = this.v ?? 0;
     const v = this.v == null ? Math.max(0, speed || 0) : this.v * 0.4 + Math.max(0, speed || 0) * 0.6;
     this.v = v;
@@ -26,6 +26,8 @@ export class OutdoorPower {
       this.alts.push([odo, alt]);
       while (this.alts.length > 2 && odo - this.alts[0][0] > 120) this.alts.shift();
     }
+    // the slope is unknown (off the road model): say nothing, never guess
+    if (!known) { this.last3 = []; this.grade = null; this.gradeFromRoute = false; return null; }
     this.gradeFromRoute = grade != null;
     if (grade == null) grade = this.altGrade();
     grade = Math.max(-0.2, Math.min(0.2, grade));
