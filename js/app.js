@@ -18,7 +18,7 @@ import { AreaMap, downloadArea, countTiles, tilesInBox, storedTiles } from './ar
 import { saveRide, listRides, deleteRide } from './myrides.js';
 import { ironStops, findTurnBacks, cutTurnBack, workProfile } from './refedit.js';
 import { OutdoorPower } from './power.js';
-import { RoadModel, RoadSlope, saveRoadModel, storedRoadModel, removeRoadModel } from './roadmodel.js';
+import { RoadModel, RouteLock, saveRoadModel, storedRoadModel, removeRoadModel } from './roadmodel.js';
 import { layOnRoute, memberAt, TEAM_COLORS } from './team.js';
 import { RawLog } from './rawlog.js';
 import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
@@ -37,7 +37,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '97 · 261223_1423 (slope from your own road model)';
+export const APP_VERSION = '98 · 261223_1451 (route lines: road and direction held, moved by the wheel)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -53,7 +53,7 @@ const settings = { ironStops: true, liveStops: true, mediaKeys: true, ...store.g
 let replay = null;                               // ▶ Play: the original ride plays back by itself { t: its moving time }
 let braking = false;                             // Brake button (indoor): slows the virtual bike, no motor push
 let routeSlope = new RouteSlope(), wheelTurned = null;
-let road = null, roadSlope = new RoadSlope();
+let road = null, routeLock = new RouteLock();
 let outPower = null, refWork = null, refNote = '', stopEp = null, wasMoving = false, refTrail = [];
 let refs = store.get('refs', []);                // [{name, prof}]
 let ref = null;
@@ -96,7 +96,7 @@ function newRide() {
   outPower = new OutdoorPower(rider); odometer.reset();
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
-  routeSlope = new RouteSlope(); roadSlope = new RoadSlope();
+  routeSlope = new RouteSlope(); routeLock = new RouteLock();
   offset = 0; finished = null; steps = new StepFinder(); lastFix = null;
   pos = 0; odo = 0;
   video?.onNewRide();
@@ -202,8 +202,8 @@ setInterval(antDot, 1000);
 // ------------------------------------------------------------------ road model (your own roads' heights)
 
 function useRoadModel(data) {
-  road = data ? new RoadModel(data) : null; roadSlope = new RoadSlope();
-  $('mRoad').textContent = road ? 'Remove road model' : 'Load road model';
+  road = data ? new RoadModel(data) : null; routeLock = new RouteLock();
+  $('mRoad').textContent = road ? `Remove road model (${road.rides} rides)` : 'Load road model';
 }
 $('mRoad').onclick = () => {
   $('dlgMenu').close();
@@ -218,10 +218,10 @@ $('roadFile').onchange = async e => {
     const data = JSON.parse(await file.text());
     useRoadModel(data);
     await saveRoadModel(data);
-    banner(`Road model loaded: ${data.rides} rides, ${road.size} road points. It stays on this device.`);
+    banner(`Road model loaded: ${data.rides} rides, ${road.size} route lines. It stays on this device.`);
   } catch (err) { banner('Could not load the road model: ' + err.message); }
 };
-storedRoadModel().then(d => d && useRoadModel(d)).catch(() => {});
+storedRoadModel().then(d => d && useRoadModel(d)).catch(err => banner('Road model not in use: ' + err.message));
 
 // ------------------------------------------------------------------ the 1-s loop
 
@@ -253,7 +253,7 @@ function tick() {
   const hr = now - live.tHr < 5000 ? live.hr : null;
   if (!running || finished) { antTx.set(0); odometer.reset(); live.wheelM = 0; render(); return; }
 
-  let moving, dist, speed, fix = null;
+  let moving, dist, speed, fix = null, stepM = 0;            // stepM: metres travelled this second
   let ridden = S.ridden?.[S.dist.length - 1] ?? last(S.dist) ?? 0;   // (a ride saved by an older version: carry on from its distance)
   if (indoorMode()) {
     // The virtual bike keeps rolling when you stop pedaling, as a real one:
@@ -279,6 +279,7 @@ function tick() {
     const gpsStep = fix ? odometer.step(fix) : 0;
     ridden += wheel != null ? turned : gpsStep;
     wheelTurned = wheel != null ? turned : null;
+    stepM = wheel != null ? turned : gpsStep;
     const prev = last(S.dist) ?? 0;
     if (fix && matcher) { dist = matcher.update(fix); lastFix = fix; }
     else if (!matcher && wheel != null) { dist = prev + turned; if (fix) lastFix = fix; }
@@ -296,9 +297,10 @@ function tick() {
   pos = dist; lastTickAt = now; live.moving = moving; live.speedNow = speed;
   if (!indoorMode()) {
     // slope: your road model if one is loaded, else the reference ride, else GPS altitude
-    const roadG = road ? roadSlope.update(road, fix, now) : null;
+    const roadG = road ? routeLock.update(road, fix, stepM) : null;
+    const coasting = now - live.tCad < 3000 && !live.cadSensor;
     const grade = road ? roadG ?? 0 : routeSlope.update(ref, matcher, wheelTurned);
-    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, grade, !road || roadG != null || !moving);
+    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, grade, !road || roadG != null || !moving, coasting);
     if (ref && settings.liveStops) stopWatch(moving, speed, dist);
   }
   // to the watch: the handlebar screen's estimate only (indoors the trainer reports power itself)
