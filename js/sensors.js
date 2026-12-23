@@ -4,6 +4,10 @@
 
 export const bluetoothAvailable = () => !!(navigator.bluetooth && window.isSecureContext);
 
+// A device chosen before: the next link opens it without the chooser.
+let preset = null;
+export const presetDevice = device => { preset = device; };
+
 // Keeps a Bluetooth device connected: reconnects after drop-outs.
 class BleLink {
   constructor(label, onStatus) {
@@ -11,7 +15,8 @@ class BleLink {
   }
   status(s) { this.state = s; this.onStatus?.(s); }
   async open(options, setup) {
-    this.device = await navigator.bluetooth.requestDevice(options);
+    const known = preset; preset = null;
+    this.device = known || await navigator.bluetooth.requestDevice(options);
     this.setup = setup;
     this.wanted = true;
     this.device.addEventListener('gattserverdisconnected', () => this.reconnect());
@@ -46,12 +51,11 @@ class BleLink {
     this.busy = true;
     try {
       this.status('reconnecting');
-      for (let i = 0; i < 20 && this.wanted; i++) {
+      for (let i = 0; this.wanted; i++) {
         await new Promise(r => setTimeout(r, Math.min(1000 * 2 ** i, 8000)));
         if (!this.wanted) return;
         try { await this.connect(); return; } catch (e) { /* try again */ }
       }
-      this.status('lost');
     } finally { this.busy = false; }
   }
   close() { this.wanted = false; try { this.device?.gatt.disconnect(); } catch (e) { /* */ } this.status('off'); }
