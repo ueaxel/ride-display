@@ -161,6 +161,8 @@ On the Pixel, at home on Wi-Fi: open the address in Chrome, then ⋮ → **Add t
 ```
 python3 Display/tests/check_reference.py   # JS profile/power vs the Python tools
 node Display/tests/check_parsers.mjs        # Bluetooth packets, step fits
+node Display/tests/check_antpower.mjs       # power to the watch through an ANT stick, against a simulated stick
+node Display/tests/check_power.mjs          # live outdoor power: steady state, speed noise, coasting is zero, golden values; add a saved ride CSV to replay it
 node Display/tests/check_dfa.mjs            # DFA alpha1, ECG frames, R-peaks, FIT HRV messages
 node Display/tests/check_straps.mjs         # two straps: beat pairing, clock shift, interval differences; watch heart rate against a strap
 node Display/tests/check_ridelib.mjs        # Ride Compare: .fit summary, yymmdd_hhmm, rides in the map window, click hits
@@ -177,7 +179,8 @@ node Display/tests/check_ridevideo.mjs RideVideo_….mp4   # a file from make_ri
 
 ## Power, work gap, stops, turn-backs (phone)
 
-- **Power 3 s**: estimated from how the bike moves (speed, change of speed, slope from the reference route or GPS altitude) with the weights in **☰ → Settings** (rider, bike, CdA, Crr). Wind is unknown: headwind reads low, tailwind high.
+- **Power to the watch**: with a USB ANT stick on the phone (through a USB-C adapter), **☰ → Send power to watch** broadcasts the estimate as an ANT+ power meter, ID 4711; on the watch add it under Sensors & Accessories → Add New → Power. It sends the handlebar screen's estimate while a ride runs, 0 W when stopped. The watch records it as real power. Keep the app in front with the screen on: if the page stalls, the stick repeats the last value.
+- **Power 3 s**: estimated from how the bike moves (speed, change of speed, slope from the reference route or GPS altitude) with the weights in **☰ → Settings** (rider, bike, CdA, Crr). Wind is unknown: headwind reads low, tailwind high. The saved ride CSV now has `power_est_w` (the 3 s estimate, only when there is no power meter), `altitude_m`, `grade_used_pct` and `grade_source` (`route` or `altitude`), so a ride's power can be audited and replayed: `node tests/check_power.mjs ride.csv`. Test: `node tests/check_power.mjs`.
 - **Work line** under the gap: `work` = the energy (kJ) the ghost spent riding from you to where it is (+ = you're ahead). Unlike metres it doesn't shrink when the ghost slows on a climb. `used` = how much more energy you've used than the original to get to this point.
 - **Stops**: stops in the reference are smoothed out (the ghost keeps riding instead of braking for its old red lights). When you stop, the gap goes back to what it was before you slowed down once you're up to speed again. Both can be turned off in Settings.
 - **Turn-backs**: a stretch of the reference ridden back and forth is shown in the reference dialog on a small map, with **Cut it out** / **Keep it**.

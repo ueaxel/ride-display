@@ -347,6 +347,7 @@
   #darkHint { position:absolute; left:0; right:0; top:45%; text-align:center; color:#555; font-size:18px; opacity:0; transition:opacity .3s; }
   #darkHint.show { opacity:1; }
   #rawDot { position:fixed; right:8px; bottom:calc(64px + env(safe-area-inset-bottom)); z-index:20; color:var(--red); font-size:12px; font-weight:700; pointer-events:none; }
+  #antDot { position:fixed; right:12px; top:calc(72px + env(safe-area-inset-top)); z-index:20; font-size:12px; font-weight:700; pointer-events:none; }
   .gfoot button.darkbtn { flex:0 0 52px; }
   /* pulse oximeter: the device's own two-colour screen, large */
   button.oxview { padding:0 6px; font-size:11px; border-radius:6px; margin-left:4px; text-transform:none; letter-spacing:0; }
@@ -753,6 +754,7 @@
     <a href="ride-compare/" target="_blank" rel="noopener" style="display:block"><button type="button" style="width:100%">Ride Compare (map of all rides)</button></a>
     <button id="mArea">Download map around me</button>
     <button id="mTeam">Team rides</button>
+    <button id="mAntTx">Send power to watch (ANT stick)</button>
     <button id="mSettings">Settings</button>
   </div>
   <div class="row" style="justify-content:flex-start">
@@ -779,6 +781,7 @@
 
 <div id="dark"><div id="darkHint">double-tap to light up</div></div>
 <div id="rawDot" title="Raw recording running" style="display:none">● REC</div>
+<div id="antDot" title="Power sent to the watch" style="display:none"></div>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
