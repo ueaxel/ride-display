@@ -12,6 +12,7 @@ export class OutdoorPower {
     this.massEff = this.mass + 1;                 // spinning wheels
     this.cda = rider.cda; this.crr = rider.crr;
     this.v = null; this.alts = []; this.last3 = [];
+    this.grade = null; this.gradeFromRoute = false;     // the grade used last second, and where it came from (saved with the ride)
   }
   // speed m/s, odo m, alt m (or null), grade fraction (or null: use altitude).
   // Each second: energy into air, rolling, climbing, plus the change in
@@ -25,8 +26,10 @@ export class OutdoorPower {
       this.alts.push([odo, alt]);
       while (this.alts.length > 2 && odo - this.alts[0][0] > 120) this.alts.shift();
     }
+    this.gradeFromRoute = grade != null;
     if (grade == null) grade = this.altGrade();
     grade = Math.max(-0.2, Math.min(0.2, grade));
+    this.grade = grade;
     const th = Math.atan(grade), vm = (v + v0) / 2;
     const raw = (this.mass * G * (Math.sin(th) + this.crr * Math.cos(th)) * vm + 0.5 * RHO * this.cda * vm ** 3
       + this.massEff * (v * v - v0 * v0) / 2) / DRIVETRAIN;

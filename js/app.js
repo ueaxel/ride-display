@@ -24,6 +24,7 @@ import { RollingDfa, filterRR, ecgPeaks } from './dfa.js';
 import { alignStraps, strapStats, pairsCsv, compareHr } from './strapcompare.js';
 import { watchHr } from './watchfit.js';
 import { RrDedupe, BeatCoverage } from './rrdedupe.js';
+import { PowerBroadcast, requestStick, rememberedStick } from './antpower.js';
 
 const $ = id => document.getElementById(id);
 const SIMPLE = !/[?&#]full\b/.test(location.href);
@@ -35,7 +36,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '93 · 261213_1345 (downhill is not power: grade flips when you ride against the reference)';
+export const APP_VERSION = '95 · 261223_1307 (sends the estimated power to the watch through an ANT stick)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -83,7 +84,7 @@ let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = nul
 function newRide() {
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
   S = { power: [], hr: [], cad: [], speed: [], dist: [], ridden: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
-    lat: [], lon: [], alt: [], wall: [], pEst: [], work: [], spo2: [], oxPr: [], br: [], setW: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
+    lat: [], lon: [], alt: [], wall: [], pEst: [], gradeUsed: [], gradeSrc: [], work: [], spo2: [], oxPr: [], br: [], setW: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
     routeLat: [], routeLon: [], routeAlt: [], routeD: [] };   // indoors: where you are on the reference route
   trail = []; refTrail = []; stopEp = null; wasMoving = false;
   dfa.reset(); live.alpha1 = null; live.rrPending = [];
@@ -162,6 +163,38 @@ function compact(prof) {
   return out;
 }
 
+// ------------------------------------------------------------------ power to the watch (ANT+ stick)
+
+const antTx = new PowerBroadcast({ onState: antState });
+function antState(state, detail) {
+  $('mAntTx').textContent = state === 'on' || state === 'connecting' ? 'Stop sending power to watch' : 'Send power to watch (ANT stick)';
+  if (state === 'lost') banner('ANT stick lost: the watch gets no power. Plug it in again. (' + detail + ')');
+  antDot();
+}
+function antDot() {
+  $('antDot').style.display = antTx.state === 'off' || indoorMode() ? 'none' : '';   // handlebar screen only
+  $('antDot').textContent = antTx.state === 'on' ? `ANT ${antTx.value} W` : antTx.state === 'lost' ? 'ANT lost' : 'ANT …';
+}
+async function startAntTx(pick) {
+  try {
+    const stick = await pick();
+    if (stick) await antTx.start(stick);
+  } catch (e) {
+    if (e.name !== 'NotFoundError') banner('Could not use the ANT stick: ' + e.message + ' (close other tabs and apps that use it)');   // NotFoundError: chooser closed
+  }
+}
+$('mAntTx').onclick = () => {
+  $('dlgMenu').close();
+  if (antTx.state === 'on' || antTx.state === 'connecting') { store.set('antTx', false); antTx.stop(); return; }
+  if (!navigator.usb) { banner('This browser cannot use a USB ANT stick — use Chrome on Android or a computer.'); return; }
+  store.set('antTx', true); startAntTx(requestStick);
+};
+// after a reload or a replug, a stick you allowed before starts again by itself
+const resumeAntTx = () => { if (store.get('antTx') && antTx.state !== 'on' && antTx.state !== 'connecting') startAntTx(rememberedStick); };
+navigator.usb?.addEventListener('connect', resumeAntTx);
+addEventListener('pagehide', () => { antTx.stop(); });
+setInterval(antDot, 1000);
+
 // ------------------------------------------------------------------ the 1-s loop
 
 function tick() {
@@ -190,7 +223,7 @@ function tick() {
   const cadence = now - live.tCad < 3000 ? live.cadSensor ?? 0          // cadence sensor first, then the trainer's
     : now - live.tPower < 3000 ? live.cadence ?? 0 : 0;
   const hr = now - live.tHr < 5000 ? live.hr : null;
-  if (!running || finished) { odometer.reset(); live.wheelM = 0; render(); return; }
+  if (!running || finished) { antTx.set(0); odometer.reset(); live.wheelM = 0; render(); return; }
 
   let moving, dist, speed, fix = null;
   let ridden = S.ridden?.[S.dist.length - 1] ?? last(S.dist) ?? 0;   // (a ride saved by an older version: carry on from its distance)
@@ -237,6 +270,8 @@ function tick() {
     outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, onRoute ? ref.gradeFraction(Math.min(dist, ref.total)) * (matcher.travelSense() < 0 ? -1 : 1) : null);
     if (ref && settings.liveStops) stopWatch(moving, speed, dist);
   }
+  // to the watch: the handlebar screen's estimate only (indoors the trainer reports power itself)
+  antTx.set(!indoorMode() && !replay && moving ? outPower.p3 : 0);
   wasMoving = moving;
   if (replay) offset = clock.seconds - replay.t;          // the ghost is the original: right with you
   if (indoorMode() && !replay) control(dist, speed);
@@ -250,6 +285,7 @@ function tick() {
   }
   S.power.push(indoorMode() ? power : null);
   const pNow = indoorMode() ? power : outPower.p3 ?? 0;
+  S.gradeUsed.push(indoorMode() ? null : Math.round(outPower.grade * 10000) / 10000); S.gradeSrc.push(indoorMode() ? null : outPower.gradeFromRoute ? 1 : 0);
   S.pEst.push(Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
   S.cad.push(indoorMode() || links.cad ? cadence : null); S.hr.push(hr); S.speed.push(speed); S.dist.push(odo); S.wall.push(now);
   if (!S.ridden || S.ridden.length !== S.dist.length - 1) S.ridden = S.dist.slice(0, -1);
@@ -845,12 +881,13 @@ class DemoGps {
 
 function csvText(S, stepList = []) {
   const n = S.dist.length;
-  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse,dfa_alpha1,rr_artifact_pct,heart_rate_strap2,dfa_alpha1_strap2';
+  const head = 'moving_s,clock,power_w,heart_rate,cadence,speed_kmh,distance_m,ghost_distance_m,gap_m,gap_s,ghost_power_w,ghost_hr,lat,lon,spo2,ox_pulse,dfa_alpha1,rr_artifact_pct,heart_rate_strap2,dfa_alpha1_strap2,power_est_w,altitude_m,grade_used_pct,grade_source';
   const rows = [head];
   const f = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
   for (let i = 0; i < n; i++) {
     rows.push([i + 1, new Date(S.wall[i]).toISOString(), f(S.power[i]), f(S.hr[i]), f(S.cad[i]), f(S.speed[i] * 3.6, 1), f(S.ridden?.[i] ?? S.dist[i], 1),
-      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1), f(S.hrB?.[i]), f(S.alpha1B?.[i], 3)].join(','));
+      f(S.refDist[i], 1), f(S.gapM[i], 1), f(S.gapS[i], 1), f(S.refPower[i]), f(S.refHr[i]), f(S.lat[i], 6), f(S.lon[i], 6), f(S.spo2?.[i]), f(S.oxPr?.[i]), f(S.alpha1?.[i], 3), S.rrArt?.[i] == null ? '' : f(S.rrArt[i] * 100, 1), f(S.hrB?.[i]), f(S.alpha1B?.[i], 3),
+      f(S.power[i] == null ? S.pEst?.[i] : null), f(S.alt?.[i], 1), S.gradeUsed?.[i] == null ? '' : f(S.gradeUsed[i] * 100, 2), S.gradeSrc?.[i] == null ? '' : S.gradeSrc[i] ? 'route' : 'altitude'].join(','));
   }
   if (stepList.length) {
     rows.push('', 'step_at_s,direction,from_w,to_w,delay_s,tau_s,amplitude_bpm,r2,hrr60_bpm');
@@ -1729,6 +1766,7 @@ document.body.classList.toggle('nobt', !bluetoothAvailable());
 if (!bluetoothAvailable() && !(window.isSecureContext && mode === 'video')) banner(window.isSecureContext ? 'This browser has no Web Bluetooth — use Chrome on Android, Mac or Windows.' : 'Open this page over https:// so Bluetooth and GPS can work.');
 keepScreenOn();
 setInterval(tick, 1000);
+resumeAntTx();
 setInterval(() => { if (mode === 'ghost' && !running && ref && live.fix && Date.now() - live.tFix < 10000 && !document.hidden) render(); }, 500);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
