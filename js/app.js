@@ -39,7 +39,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '100 · 261223_1537 (path filter: road and direction weighed by probability)';
+export const APP_VERSION = '101 · 261223_1547 (ANT stick: tap to reconnect, retries by itself)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -178,8 +178,11 @@ function antState(state, detail) {
   antDot();
 }
 function antDot() {
-  $('antDot').style.display = antTx.state === 'off' || indoorMode() ? 'none' : '';   // handlebar screen only
-  $('antDot').textContent = antTx.state === 'on' ? `ANT ${antTx.value} W` : antTx.state === 'lost' ? 'ANT lost' : 'ANT …';
+  // handlebar screen only; it stays up while you want power sent, so a missing stick is never silent
+  const tap = store.get('antTx') && (antTx.state === 'off' || antTx.state === 'lost');
+  $('antDot').style.display = (antTx.state === 'off' && !tap) || indoorMode() ? 'none' : '';
+  $('antDot').textContent = antTx.state === 'on' ? `ANT ${antTx.value} W` : tap ? 'ANT: tap to connect' : 'ANT …';
+  $('antDot').classList.toggle('tap', !!tap);
 }
 async function startAntTx(pick) {
   try {
@@ -198,6 +201,9 @@ $('mAntTx').onclick = () => {
 // after a reload or a replug, a stick you allowed before starts again by itself
 const resumeAntTx = () => { if (store.get('antTx') && antTx.state !== 'on' && antTx.state !== 'connecting') startAntTx(rememberedStick); };
 navigator.usb?.addEventListener('connect', resumeAntTx);
+setInterval(resumeAntTx, 10000);
+// Android forgets the permission for the stick when it is unplugged: one tap asks again
+$('antDot').onclick = () => { if (navigator.usb && store.get('antTx') && antTx.state !== 'on' && antTx.state !== 'connecting') startAntTx(requestStick); };
 addEventListener('pagehide', () => { antTx.stop(); });
 setInterval(antDot, 1000);
 
