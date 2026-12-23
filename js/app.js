@@ -5,7 +5,7 @@
 import { Reference, IndoorRide, RIDER, profileFromFit, profileFromGpx } from './reference.js';
 import { bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectWheel, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
 import { StepFinder } from './hrmodel.js';
-import { RouteMatcher, MovingClock, GpsOdometer } from './ghost.js';
+import { RouteMatcher, RouteSlope, MovingClock, GpsOdometer } from './ghost.js';
 import * as D from './draw.js';
 import { breathRate } from './breath.js';
 import { buildFit, fitFromZip } from './fitwriter.js';
@@ -36,7 +36,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '95 · 261223_1307 (sends the estimated power to the watch through an ANT stick)';
+export const APP_VERSION = '96 · 261223_1344 (slope from the reference ride, placed by the wheel sensor)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -51,6 +51,7 @@ const rider = { ...RIDER, riderKg: store.get('riderKg', RIDER.riderKg), ...store
 const settings = { ironStops: true, liveStops: true, mediaKeys: true, ...store.get('settings', {}) };
 let replay = null;                               // ▶ Play: the original ride plays back by itself { t: its moving time }
 let braking = false;                             // Brake button (indoor): slows the virtual bike, no motor push
+let routeSlope = new RouteSlope(), wheelTurned = null;
 let outPower = null, refWork = null, refNote = '', stopEp = null, wasMoving = false, refTrail = [];
 let refs = store.get('refs', []);                // [{name, prof}]
 let ref = null;
@@ -93,6 +94,7 @@ function newRide() {
   outPower = new OutdoorPower(rider); odometer.reset();
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
+  routeSlope = new RouteSlope();
   offset = 0; finished = null; steps = new StepFinder(); lastFix = null;
   pos = 0; odo = 0;
   video?.onNewRide();
@@ -250,6 +252,7 @@ function tick() {
     live.wheelM = 0;
     const gpsStep = fix ? odometer.step(fix) : 0;
     ridden += wheel != null ? turned : gpsStep;
+    wheelTurned = wheel != null ? turned : null;
     const prev = last(S.dist) ?? 0;
     if (fix && matcher) { dist = matcher.update(fix); lastFix = fix; }
     else if (!matcher && wheel != null) { dist = prev + turned; if (fix) lastFix = fix; }
@@ -266,8 +269,7 @@ function tick() {
   }
   pos = dist; lastTickAt = now; live.moving = moving; live.speedNow = speed;
   if (!indoorMode()) {
-    const onRoute = ref && matcher && !matcher.offRoute && ref.hasAlt;
-    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, onRoute ? ref.gradeFraction(Math.min(dist, ref.total)) * (matcher.travelSense() < 0 ? -1 : 1) : null);
+    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, routeSlope.update(ref, matcher, wheelTurned));
     if (ref && settings.liveStops) stopWatch(moving, speed, dist);
   }
   // to the watch: the handlebar screen's estimate only (indoors the trainer reports power itself)
