@@ -5,7 +5,7 @@
 import { Reference, IndoorRide, RIDER, profileFromFit, profileFromGpx } from './reference.js';
 import { presetDevice, bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectWheel, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
 import { StepFinder } from './hrmodel.js';
-import { RouteMatcher, RouteSlope, MovingClock, GpsOdometer } from './ghost.js';
+import { RouteMatcher, MovingClock, GpsOdometer } from './ghost.js';
 import * as D from './draw.js';
 import { breathRate } from './breath.js';
 import { buildFit, fitFromZip } from './fitwriter.js';
@@ -39,7 +39,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '101 · 261223_1547 (ANT stick: tap to reconnect, retries by itself)';
+export const APP_VERSION = '102 · 261223_1602 (power only from your road data; screen shows uphill or downhill)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -54,7 +54,6 @@ const rider = { ...RIDER, riderKg: store.get('riderKg', RIDER.riderKg), ...store
 const settings = { ironStops: true, liveStops: true, mediaKeys: true, ...store.get('settings', {}) };
 let replay = null;                               // ▶ Play: the original ride plays back by itself { t: its moving time }
 let braking = false;                             // Brake button (indoor): slows the virtual bike, no motor push
-let routeSlope = new RouteSlope(), wheelTurned = null;
 let road = null, pathFilter = new PathFilter();
 let outPower = null, refWork = null, refNote = '', stopEp = null, wasMoving = false, refTrail = [];
 let refs = store.get('refs', []);                // [{name, prof}]
@@ -98,7 +97,7 @@ function newRide() {
   outPower = new OutdoorPower(rider); odometer.reset();
   running = false; clock = new MovingClock(); indoor = new IndoorRide(rider);
   matcher = ref && ref.hasRoute ? new RouteMatcher(ref) : null;
-  routeSlope = new RouteSlope(); pathFilter = new PathFilter();
+  pathFilter = new PathFilter();
   offset = 0; finished = null; steps = new StepFinder(); lastFix = null;
   pos = 0; odo = 0;
   video?.onNewRide();
@@ -286,7 +285,6 @@ function tick() {
     live.wheelM = 0;
     const gpsStep = fix ? odometer.step(fix) : 0;
     ridden += wheel != null ? turned : gpsStep;
-    wheelTurned = wheel != null ? turned : null;
     stepM = wheel != null ? turned : gpsStep;
     const prev = last(S.dist) ?? 0;
     if (fix && matcher) { dist = matcher.update(fix); lastFix = fix; }
@@ -304,11 +302,10 @@ function tick() {
   }
   pos = dist; lastTickAt = now; live.moving = moving; live.speedNow = speed;
   if (!indoorMode()) {
-    // slope: your road model if one is loaded, else the reference ride, else GPS altitude
+    // slope comes from your road data only: without it there is no power, never a guess from another method
     const roadG = road ? pathFilter.update(road, fix, stepM) : null;
     const coasting = now - live.tCad < 3000 && !live.cadSensor;
-    const grade = road ? roadG ?? 0 : routeSlope.update(ref, matcher, wheelTurned);
-    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, grade, !road || roadG != null || !moving, coasting);
+    outPower.update(moving ? speed : 0, ridden, fix && fix.alt != null ? fix.alt : null, roadG ?? 0, road != null && (roadG != null || !moving), coasting);
     if (ref && settings.liveStops) stopWatch(moving, speed, dist);
   }
   // to the watch: the handlebar screen's estimate only (indoors the trainer reports power itself)
@@ -327,7 +324,7 @@ function tick() {
   S.power.push(indoorMode() ? power : null);
   const pNow = indoorMode() ? power : outPower.p3 ?? 0;
   const noSlope = !indoorMode() && outPower.grade == null;
-  S.gradeUsed.push(indoorMode() || noSlope ? null : Math.round(outPower.grade * 10000) / 10000); S.gradeSrc.push(indoorMode() || noSlope ? null : road ? 2 : outPower.gradeFromRoute ? 1 : 0);
+  S.gradeUsed.push(indoorMode() || noSlope ? null : Math.round(outPower.grade * 10000) / 10000); S.gradeSrc.push(indoorMode() || noSlope ? null : 2);
   S.pEst.push(noSlope ? null : Math.round(pNow)); S.work.push((last(S.work) ?? 0) + pNow);
   S.cad.push(indoorMode() || links.cad ? cadence : null); S.hr.push(hr); S.speed.push(speed); S.dist.push(odo); S.wall.push(now);
   if (!S.ridden || S.ridden.length !== S.dist.length - 1) S.ridden = S.dist.slice(0, -1);
@@ -645,6 +642,10 @@ function renderGhost(t, you, ghost, gapM, gapS, hr) {
   $('gHrRef').textContent = rh ? `ghost ${Math.round(rh)}` + (hr ? ` (${sign(hr - rh)})` : '') : '';
   const p3 = indoorMode() ? avgLast(S.power, 3) : outPower && running ? outPower.p3 : null;
   $('gPow').textContent = p3 != null ? Math.round(p3) : '–';
+  // what the number is made from, so a missing road file is never silent
+  const slope = outPower?.grade;
+  $('gPowSrc').textContent = indoorMode() ? '' : !road ? 'NO ROAD DATA' : !running ? 'road data loaded'
+    : slope == null ? 'finding road…' : `${slope > 0.005 ? 'uphill' : slope < -0.005 ? 'downhill' : 'flat'} ${Math.abs(slope * 100).toFixed(0)} %`;
   $('gPowRef').textContent = ref && ref.hasPower && you != null ? `ghost ${Math.round(ref.at('p', Math.min(you, ref.total)))}` : '';
   if (ref && refWork && you != null && ghost != null && running) {
     const wAt = d => interpW(Math.min(d, ref.total));
