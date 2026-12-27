@@ -5,6 +5,7 @@
 import { Reference, IndoorRide, RIDER, profileFromFit, profileFromGpx } from './reference.js';
 import { presetDevice, bluetoothAvailable, connectHeartRate, connectTrainer, connectCadence, connectWheel, connectOximeter, startGps, keepScreenOn, DemoRider } from './sensors.js';
 import { StepFinder } from './hrmodel.js';
+import { RidePack, AutoSwitch } from './autoref.js';
 import { RouteMatcher, MovingClock, GpsOdometer } from './ghost.js';
 import * as D from './draw.js';
 import { breathRate } from './breath.js';
@@ -39,7 +40,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '102 · 261223_1602 (power only from your road data; screen shows uphill or downhill)';
+export const APP_VERSION = '103 · 261224 (changes reference ride when you change route)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
@@ -55,6 +56,8 @@ const settings = { ironStops: true, liveStops: true, mediaKeys: true, ...store.g
 let replay = null;                               // ▶ Play: the original ride plays back by itself { t: its moving time }
 let braking = false;                             // Brake button (indoor): slows the virtual bike, no motor push
 let road = null, pathFilter = new PathFilter();
+let pack = null, autoUsed = false, onGap = 0;     // your past rides to change to, and the time gap while last on the route
+const autoSwitch = new AutoSwitch();
 let outPower = null, refWork = null, refNote = '', stopEp = null, wasMoving = false, refTrail = [];
 let refs = store.get('refs', []);                // [{name, prof}]
 let ref = null;
@@ -86,6 +89,8 @@ const odometer = new GpsOdometer();   // outdoors: the distance you really rode 
 let mapView = 'all', avgWin = 10, traceWin = 600, ghostSpan = 250, lastFix = null;
 
 function newRide() {
+  if (autoUsed) { autoUsed = false; selectRef(store.get('refIndex', 0)); }   // back to the reference you chose
+  autoSwitch.reset(); onGap = 0;
   if (S && S.wall.length) { saveRide(S, mode, { open: false }); stopTrainer(); }     // the ride you had is kept, closed
   S = { power: [], hr: [], cad: [], speed: [], dist: [], ridden: [], refDist: [], gapM: [], gapS: [], refPower: [], refHr: [],
     lat: [], lon: [], alt: [], wall: [], pEst: [], gradeUsed: [], gradeSrc: [], work: [], spo2: [], oxPr: [], br: [], setW: [], alpha1: [], alpha1Ok: [], rrArt: [], rr: [], hrB: [], alpha1B: [], alpha1BOk: [], rrB: [],
@@ -116,7 +121,7 @@ function setMode(m) {
 function selectRef(i) {
   const r = refs[i];
   if (!r) i = -1;
-  ref = null; refNote = '';
+  ref = null; refNote = ''; autoUsed = false; autoSwitch.reset();
   if (r) {
     let prof = r.prof;
     if (settings.ironStops && prof.t && prof.v) {
@@ -210,7 +215,8 @@ setInterval(antDot, 1000);
 
 function useRoadModel(data) {
   road = data ? new RoadModel(data) : null; pathFilter = new PathFilter();
-  $('mRoad').textContent = road ? `Remove road model (${road.rides} rides)` : 'Load road model';
+  pack = data?.refs?.length ? new RidePack(data) : null;
+  $('mRoad').textContent = road ? `Remove road model (${road.rides} rides${pack ? `, ${pack.size} to race` : ''})` : 'Load road model';
 }
 $('mRoad').onclick = () => {
   $('dlgMenu').close();
@@ -225,7 +231,7 @@ $('roadFile').onchange = async e => {
     const data = JSON.parse(await file.text());
     useRoadModel(data);
     await saveRoadModel(data);
-    banner(`Road model loaded: ${data.rides} rides, ${road.size} route lines. It stays on this device.`);
+    banner(`Road model loaded: ${data.rides} rides, ${road.size} route lines${pack ? `, ${pack.size} rides to race` : ''}. It stays on this device.`);
   } catch (err) { banner('Could not load the road model: ' + err.message); }
 };
 storedRoadModel().then(d => d && useRoadModel(d)).catch(err => banner('Road model not in use: ' + err.message));
@@ -287,7 +293,11 @@ function tick() {
     ridden += wheel != null ? turned : gpsStep;
     stepM = wheel != null ? turned : gpsStep;
     const prev = last(S.dist) ?? 0;
-    if (fix && matcher) { dist = matcher.update(fix); lastFix = fix; }
+    if (fix && matcher) {
+      dist = matcher.update(fix); lastFix = fix;
+      const other = autoRef(fix, ridden);
+      if (other != null) dist = other;
+    }
     else if (!matcher && wheel != null) { dist = prev + turned; if (fix) lastFix = fix; }
     else if (fix && lastFix) {
       // free riding: count GPS distance, ignoring the wobble of a phone standing still
@@ -410,8 +420,14 @@ async function restoreRide() {
   const st = r.state;
   if (r.mode !== mode) setMode(r.mode);
   const i = st.refName ? refs.findIndex(x => x.name === st.refName) : -1;
-  if ((ref ? ref.name : null) !== st.refName) selectRef(i);
+  if (i < 0 && st.refName && !pack) { const d = await storedRoadModel().catch(() => null); if (d) useRoadModel(d); }
+  if ((ref ? ref.name : null) !== st.refName && !(i < 0 && pack && pack.find(st.refName) >= 0)) selectRef(i);
   newRide();
+  const k = i < 0 && st.refName && pack ? pack.find(st.refName) : -1;   // a ride it had changed to by itself
+  if (k >= 0) {
+    ref = new Reference(pack.profile(k)); refKey = ref.name; $('refName').textContent = ref.name;
+    useMatcher(ref, st.pos); autoUsed = true;
+  }
   const n = r.S.wall.length;
   for (const k of Object.keys(S)) S[k] = r.S[k] && r.S[k].length === n ? r.S[k] : new Array(n).fill(null);
   if (!r.S.work) { let w = 0; S.work = S.pEst.map(p => (w += p || 0)); }
@@ -425,6 +441,31 @@ async function restoreRide() {
   banner(`Carrying on with your ride from ${new Date(r.start).toLocaleTimeString([], { timeStyle: 'short' })}. (☰ → New ride to start a fresh one.)`);
   setTimeout(() => banner(''), 8000);
   render();
+}
+
+// Left the reference route: change to another of your rides that goes the way you are going.
+// Returns your distance along the new one, or null.
+function autoRef(fix, ridden) {
+  if (!pack || replay || mode !== 'ghost') return null;
+  if (!matcher.offRoute) onGap = last(S.gapS) ?? onGap;
+  const trail = autoSwitch.update(fix, ridden, matcher.offRoute);
+  if (!trail) return null;
+  const end = ref.latLon(ref.total);
+  const hit = pack.matches(trail, end).find(h => pack.rides[h.k].name !== ref.name);
+  if (!hit) return null;
+  const next = new Reference(pack.profile(hit.k));
+  switchRef(next, hit.at, next.name);
+  offset = clock.seconds - next.timeAt(hit.at) + onGap;        // the time gap carries over
+  useMatcher(next, hit.at);
+  stopEp = null; autoUsed = true; autoSwitch.reset();
+  loadAreaAlong(next); rebuildRefTrail();
+  navigator.vibrate?.([150, 100, 150]);
+  banner(`You changed route: now racing ${next.name}`); setTimeout(() => banner(''), 8000);
+  return hit.at;
+}
+function useMatcher(r, at) {
+  matcher = new RouteMatcher(r); matcher.dist = at; matcher.idx = Math.min(r.n - 2, Math.floor(at / r.prof.step));
+  refWork = workProfile(r.prof);
 }
 
 // Switch to another route (video clip) at position p on it, e.g. at a junction.
