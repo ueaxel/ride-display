@@ -8,7 +8,8 @@ export class RoadModel {
     Object.assign(this, { lat0: data.lat0, lon0: data.lon0, name: data.name || '', rides: data.rides });
     this.mLon = M_LAT * Math.cos(this.lat0 * Math.PI / 180);
     const step = data.step;
-    this.lines = data.lines.map(f => {                        // x, y, height (decimetres) every `step` m -> every 1 m
+    this.lines = data.lines.map(raw => {                      // x, y, height (decimetres) every `step` m -> every 1 m
+      const f = despike(raw, step);
       const n = f.length / 3, len = (n - 1) * step + 1;
       const x = new Float32Array(len), y = new Float32Array(len), z = new Float32Array(len);
       for (let i = 0; i < len; i++) {
@@ -43,6 +44,24 @@ export class RoadModel {
     }
     return [...found.values()];
   }
+}
+
+// A road passing over or under another leaves a false dip or bump in the heights: where a line is steeper
+// than any road you ride (22 %), draw it straight from 25 m before to 25 m after.
+export function despike(line, step, max = 0.22) {
+  const f = line.slice(), n = f.length / 3, z = i => f[3 * i + 2] / 10, pad = Math.ceil(25 / step);
+  for (let pass = 0; pass < 4; pass++) {
+    const steep = [];
+    for (let i = 0; i + 2 < n; i++) if (Math.abs(z(i + 2) - z(i)) > max * 2 * step) steep.push(i, i + 2);
+    if (!steep.length) break;
+    for (let k = 0; k < steep.length;) {
+      const a = Math.max(0, steep[k] - pad);
+      let b = Math.min(n - 1, steep[k + 1] + pad);
+      for (k += 2; k < steep.length && steep[k] - pad <= b; k += 2) b = Math.max(b, Math.min(n - 1, steep[k + 1] + pad));
+      for (let i = a + 1; i < b; i++) f[3 * i + 2] = Math.round(f[3 * a + 2] + (i - a) / (b - a) * (f[3 * b + 2] - f[3 * a + 2]));
+    }
+  }
+  return f;
 }
 
 // ---------------------------------------------------------------- kept on this device only
