@@ -40,7 +40,7 @@ const store = {
 
 // ------------------------------------------------------------------ state
 
-export const APP_VERSION = '103 · 261224 (changes reference ride when you change route)';
+export const APP_VERSION = '104 · 261227_1032 (version stamp shows date and time again)';
 const MODES = ['trainer', 'ghost', 'video'];
 let mode = MODES.includes(location.hash.slice(1)) ? location.hash.slice(1)
   : (store.get('mode') || (Math.min(screen.width, screen.height) >= 700 ? 'trainer' : 'ghost'));
